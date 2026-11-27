@@ -1,5 +1,5 @@
 <script setup>
-import { FINISHED_WAREHOUSE, isFinished, PASTE, RAW_WAREHOUSE, stockUnit } from '@/data/stockCatalog';
+import { FINISHED_WAREHOUSE, isFinished, PASTE, RAW_WAREHOUSE, rawCatalog, stockUnit } from '@/data/stockCatalog';
 // Редактор поставок и отгрузок.
 // Таблица позиций редактируется прямо в ячейках — как в Excel:
 //   товар | кол-во | ед. | цена | сумма (авто) | примечание.
@@ -35,6 +35,8 @@ const fieldId = (key) => `${formId}-${key}`;
 const label = (key) => crmFieldLabel('logistics', key);
 const savedDoc = ref(props.doc?.id && !String(props.doc.id).startsWith('NEW') ? props.doc : null);
 const isNew = computed(() => !savedDoc.value);
+const receiptStockLocked = computed(() => savedDoc.value?.kind === 'supply' &&
+  savedDoc.value?.status === 'Принят' && savedDoc.value?.receiptStatus === 'posted');
 const shipmentId = (props.doc || props.initialValues)?.shipmentId || '';
 const clientId = shipmentId ? `LOC-${shipmentId}` : db.uid('LOC');
 const saveError = ref('');
@@ -53,21 +55,21 @@ const form = reactive({
   party: source?.party || '',
   farmId: source?.farmId || '',
   orderId: source?.orderId || '',
-  warehouse: source?.warehouse || ((source?.kind || props.kind) === 'supply' ? RAW_WAREHOUSE : ''),
+  warehouse: source?.warehouse ?? ((source?.kind || props.kind) === 'supply' ? RAW_WAREHOUSE : ''),
   vehicle: source?.vehicle || '',
   driver: source?.driver || '',
   base: source?.base || '',
   note: source?.note || '',
   items: source?.items?.length
     ? source.items.map((item) => itemDraft(item))
-    : [emptyItem(source?.kind || props.kind)],
+    : [emptyItem()],
 });
 
 function itemDraft(item) {
   return { ...item, key: ++nextItemKey };
 }
 
-function emptyItem(kind) {
+function emptyItem() {
   return itemDraft({ skuId: '', name: '', qty: 1, unit: 'шт.', price: 0, note: '' });
 }
 
@@ -75,12 +77,15 @@ function genNumber(kind) {
   return (kind === 'supply' ? 'П-' : 'В-') + clientId.slice(-8).toUpperCase();
 }
 
+const SUPPLY_STATUSES = ['Черновик', 'Создан', 'На проверке', 'Принят', 'Отменён'];
 const STATUSES = ['Черновик', 'Создан', 'На проверке', 'Принят', 'Отгружено', 'Доставлено', 'Оплачен', 'Закрыт', 'Отменён'];
 const UNITS = ['л', 'кг', 'шт.', 'упак', 'т', 'м²'];
 
 const isDispatch = computed(() => form.kind === 'dispatch');
+const statuses = computed(() => isDispatch.value ? STATUSES : SUPPLY_STATUSES);
+const destination = computed(() => isDispatch.value || receiptStockLocked.value ? form.warehouse : RAW_WAREHOUSE);
 const editorTitle = computed(() => isNew.value
-  ? (isDispatch.value ? 'Новая отгрузка' : 'Новая поставка')
+  ? (isDispatch.value ? 'Новая отгрузка' : 'Поступление сырья')
   : `Документ ${isDispatch.value ? 'отгрузки' : 'поставки'} ${form.number}`);
 const customers = computed(() => db.farms.filter(canSeeFarm).map((farm) => ({ value: farm.id, label: farm.name || farm.id })));
 const orders = computed(() => db.orders.filter((order) => {
@@ -98,10 +103,20 @@ const warehouses = computed(() => [...new Set([
 const suppliers = computed(() => logisticsOptions('party', 'supply'));
 const vehicles = computed(() => logisticsOptions('vehicle'));
 const drivers = computed(() => logisticsOptions('driver'));
-const products = computed(() => (isDispatch.value ? db.skus.filter(isFinished) : [PASTE, ...db.skus]).map((sku) => ({
+const receiptProducts = computed(() => rawCatalog(db.skus).filter((sku) => !sku.archived));
+const products = computed(() => (isDispatch.value ? db.skus.filter(isFinished) : receiptProducts.value).map((sku) => ({
   value: sku.id,
-  label: [sku.name || sku.id, sku.pack ? `${sku.pack} л` : '', sku.id].filter(Boolean).join(' · '),
+  label: [sku.name || sku.id, isDispatch.value && sku.pack ? `${sku.pack} л` : stockUnit(sku), sku.id].join(' · '),
 })));
+const findReceiptProduct = (id) => receiptProducts.value.find((sku) => String(sku.id) === String(id));
+const itemMaterial = (item) => isDispatch.value || receiptStockLocked.value
+  ? item.material || ''
+  : item.skuId === PASTE.id ? 'paste' : '';
+const itemUnit = (item) => {
+  if (isDispatch.value || receiptStockLocked.value) return item.unit;
+  const sku = findReceiptProduct(item.skuId);
+  return sku ? stockUnit(sku) : '';
+};
 const selectedOrder = computed(() => db.orderById(form.orderId));
 const hasItems = computed(() => form.items.some((item) => item.skuId || item.name || item.material));
 const orderItems = computed(() => {
@@ -168,26 +183,34 @@ function closeEditor() {
 }
 
 const lineSum = (it) => (Number(it.qty) || 0) * (Number(it.price) || 0);
-const totalQty = computed(() => form.items.reduce((s, it) => s + (Number(it.qty) || 0), 0));
+const quantitiesByUnit = computed(() => {
+  const quantities = new Map();
+  for (const item of form.items) {
+    const unit = itemUnit(item);
+    if (unit && (item.skuId || item.name || item.material)) {
+      quantities.set(unit, (quantities.get(unit) || 0) + (Number(item.qty) || 0));
+    }
+  }
+  return [...quantities].map(([unit, qty]) => `${num(qty)} ${unit}`).join(' · ');
+});
 const totalPrice = computed(() => form.items.reduce((s, it) => s + lineSum(it), 0));
 
-const addRow = () => form.items.push(emptyItem(form.kind));
+const addRow = () => form.items.push(emptyItem());
 const removeRow = (i) => {
   if (form.items.length > 1) form.items.splice(i, 1);
 };
 
 function onSku(item, id) {
-  if (!id) return;
-  const sku = id === PASTE.id ? PASTE : db.skuById(id);
-  item.name = sku.name;
+  if (isDispatch.value && !id) return;
+  const sku = isDispatch.value ? db.skuById(id) : findReceiptProduct(id);
+  if (!sku && isDispatch.value) return;
+  item.name = sku?.name || '';
   if (!isDispatch.value) {
     item.material = id === PASTE.id ? 'paste' : '';
-    item.unit = stockUnit(sku);
-    if (!form.items.some((row) => row !== item && (row.skuId || row.material))) {
-      form.warehouse = isFinished(sku) ? FINISHED_WAREHOUSE : RAW_WAREHOUSE;
-    }
+    item.qcStatus = item.material ? 'Ожидается' : '';
+    item.unit = sku ? stockUnit(sku) : '';
   }
-  if (!item.price) item.price = Number(sku.price) || 0;
+  if (sku && !item.price) item.price = Number(sku.price) || 0;
 }
 
 const docPayload = () => ({
@@ -199,7 +222,7 @@ const docPayload = () => ({
   party: form.party.trim(),
   farmId: form.farmId || null,
   orderId: form.orderId || null,
-  warehouse: form.warehouse.trim(),
+  warehouse: destination.value.trim(),
   vehicle: form.vehicle.trim(),
   driver: form.driver.trim(),
   base: form.base.trim(),
@@ -207,9 +230,9 @@ const docPayload = () => ({
   act: savedDoc.value?.act || null,
   items: form.items.map((it) => ({
     skuId: it.skuId, name: String(it.name || '').trim(),
-    qty: Number(it.qty) || 0, unit: it.unit,
+    qty: Number(it.qty) || 0, unit: itemUnit(it),
     price: Number(it.price) || 0, note: (it.note || '').trim(),
-    material: it.material || '', lot: (it.lot || '').trim(), qcStatus: it.qcStatus || '',
+    material: itemMaterial(it), lot: (it.lot || '').trim(), qcStatus: it.qcStatus || '',
   })),
 });
 
@@ -217,28 +240,25 @@ function validatePayload(payload) {
   payload.items = payload.items.filter((item) => item.name || item.skuId || item.material);
   if (!payload.number) throw new Error('Укажите номер документа.');
   if (!payload.items.length) throw new Error('Добавьте хотя бы одну позицию.');
-  const receiving = payload.kind === 'supply' && payload.status === 'Принят';
-  if (receiving && !payload.warehouse) throw new Error('Выберите склад назначения поставки.');
-  for (const item of payload.items) {
+  const receipt = payload.kind === 'supply' && !receiptStockLocked.value;
+  if (receipt && !payload.date) throw new Error('Укажите дату поступления.');
+  if (receipt && !payload.party) throw new Error('Укажите поставщика.');
+  for (const [index, item] of payload.items.entries()) {
     if (!Number.isFinite(item.qty) || item.qty <= 0 || !Number.isFinite(item.price) || item.price < 0) {
       throw new Error('Укажите положительное количество и неотрицательную цену каждой позиции.');
     }
-    if (!isRawMaterial(item)) {
-      const raw = item.skuId && db.skuById(item.skuId)?.stockType === 'raw';
-      if (receiving && raw && (!item.lot || item.unit !== 'кг')) {
-        throw new Error('Для сырья укажите партию и массу в килограммах.');
-      }
-      if (receiving && !raw && (!item.skuId || !item.lot || !Number.isInteger(item.qty) ||
-          !['шт.', 'шт', 'штук', 'упак', 'упак.'].includes(item.unit))) {
-        throw new Error('Для приёмки товара выберите его из каталога, укажите партию и целое количество в штуках или упаковках.');
-      }
-      continue;
+    if (!receipt) continue;
+    const number = index + 1;
+    if (!findReceiptProduct(item.skuId)) throw new Error(`В строке ${number} выберите сырьё из каталога.`);
+    if (!item.lot) throw new Error(`В строке ${number} укажите партию поставщика.`);
+    if (item.unit === 'шт.' && !Number.isInteger(item.qty)) {
+      throw new Error(`В строке ${number} укажите целое количество в штуках.`);
     }
-    if (payload.kind !== 'supply' || !item.lot || !['кг', 'т'].includes(item.unit)) {
-      throw new Error('Для сырья укажите партию поставщика и массу в кг или т.');
+    if (item.unit === 'кг' && !/^\d+(?:\.\d{1,4})?$/.test(String(item.qty))) {
+      throw new Error(`В строке ${number} укажите массу в кг с точностью до четырёх знаков после запятой.`);
     }
-    if (payload.status === 'Принят' && item.qcStatus !== 'Пройден') {
-      throw new Error('Перед приёмкой подтвердите контроль качества каждой партии сырья.');
+    if (item.material === 'paste' && payload.status === 'Принят' && item.qcStatus !== 'Пройден') {
+      throw new Error('Перед приёмкой подтвердите контроль качества партии пасты.');
     }
   }
 }
@@ -269,12 +289,14 @@ async function save(closeAfter = true) {
   }
 }
 
-function isRawMaterial(item) { return ['powder', 'paste'].includes(item.material); }
+function isRawMaterial(item) { return ['powder', 'paste'].includes(itemMaterial(item)); }
 
 function addPasteRow() {
-  const material = { ...emptyItem(form.kind), skuId: PASTE.id, name: PASTE.name, material: 'paste', lot: '', unit: 'кг', qcStatus: 'Ожидается' };
+  const material = emptyItem();
+  material.skuId = PASTE.id;
+  material.lot = '';
+  onSku(material, PASTE.id);
   const first = form.items[0];
-  if (!hasItems.value) form.warehouse = RAW_WAREHOUSE;
   if (form.items.length === 1 && !first.skuId && !first.name) form.items.splice(0, 1, material);
   else form.items.push(material);
 }
@@ -284,8 +306,8 @@ function actRows() {
   const rows = [['№', 'Наименование', 'Кол-во', 'Ед.', 'Цена, сом', 'Сумма, сом']];
   form.items.forEach((it, i) => {
     if (!it.name && !it.skuId) return;
-    const description = isRawMaterial(it) && it.lot ? `${it.name || 'Сырьё'} · партия ${it.lot}` : it.name || it.skuId;
-    rows.push([i + 1, description, Number(it.qty) || 0, it.unit, Number(it.price) || 0, Math.round(lineSum(it))]);
+    const description = it.lot ? `${it.name || 'Сырьё'} · партия ${it.lot}` : it.name || it.skuId;
+    rows.push([i + 1, description, Number(it.qty) || 0, itemUnit(it), Number(it.price) || 0, Math.round(lineSum(it))]);
   });
   rows.push(['', '', '', '', 'ИТОГО:', Math.round(totalPrice.value)]);
   return rows;
@@ -312,7 +334,7 @@ function buildActHtml(actMeta) {
   <div class="grid">
     <div style="flex:1 1 220px; min-width:0; overflow-wrap:anywhere"><b>${supplier}</b>${partyDetails(isDispatch.value ? actMeta.organization : actMeta.counterparty)}</div>
     <div style="flex:1 1 220px; min-width:0; overflow-wrap:anywhere"><b>${label}</b>${partyDetails(isDispatch.value ? actMeta.counterparty : actMeta.organization)}</div>
-    ${form.warehouse ? `<div><b>Склад</b>${escapeHtml(form.warehouse)}</div>` : ''}
+    ${destination.value ? `<div><b>Склад</b>${escapeHtml(destination.value)}</div>` : ''}
     ${form.vehicle ? `<div><b>Транспорт</b>${escapeHtml(form.vehicle)}</div>` : ''}
     ${form.driver ? `<div><b>Водитель/экспедитор</b>${escapeHtml(form.driver)}</div>` : ''}
     ${form.base ? `<div><b>Основание</b>${escapeHtml(form.base)}</div>` : ''}
@@ -363,7 +385,7 @@ function exportCsv() {
     <div class="formgrid" style="margin-bottom:16px">
       <div class="field">
         <label :for="fieldId('kind')">{{ label('kind') }}</label>
-        <select :id="fieldId('kind')" v-model="form.kind" class="select" :disabled="!isNew || busyLists.size > 0">
+        <select :id="fieldId('kind')" :value="form.kind" class="select" disabled>
           <option v-for="(name, kind) in LOGISTICS_KINDS" :key="kind" :value="kind">{{ name }}</option>
         </select>
       </div>
@@ -371,9 +393,9 @@ function exportCsv() {
       <div class="field"><label :for="fieldId('date')">{{ label('date') }}</label><input :id="fieldId('date')" v-model="form.date" type="date" class="input"></div>
       <div class="field">
         <label :for="fieldId('status')">{{ label('status') }}</label>
-        <select :id="fieldId('status')" v-model="form.status" class="select">
-          <option v-if="form.status && !STATUSES.includes(form.status)" :value="form.status">{{ form.status }}</option>
-          <option v-for="s in STATUSES" :key="s">{{ s }}</option>
+        <select :id="fieldId('status')" v-model="form.status" class="select" :disabled="receiptStockLocked">
+          <option v-if="form.status && !statuses.includes(form.status)" :value="form.status">{{ form.status }}</option>
+          <option v-for="s in statuses" :key="s">{{ s }}</option>
         </select>
       </div>
       <template v-if="isDispatch">
@@ -386,10 +408,14 @@ function exportCsv() {
           <input :id="fieldId('party')" v-model="form.party" class="input" placeholder="Имя получателя в документе">
         </div>
       </template>
-      <CrmSelectField v-else v-model="form.party" class="field" :label="label('party')" :options="suppliers"
-        list-key="suppliers" searchable placeholder="Выберите поставщика" @busy-change="setListBusy('suppliers', $event)" />
-      <CrmSelectField v-model="form.warehouse" class="field" :label="label('warehouse')" :options="warehouses"
+      <CrmSelectField v-else v-model="form.party" class="field" label="Поставщик" :options="suppliers"
+        list-key="suppliers" searchable required placeholder="Выберите поставщика" @busy-change="setListBusy('suppliers', $event)" />
+      <CrmSelectField v-if="isDispatch" v-model="form.warehouse" class="field" :label="label('warehouse')" :options="warehouses"
         list-key="locations" searchable placeholder="Выберите склад" @busy-change="setListBusy('locations', $event)" />
+      <div v-else class="field">
+        <label :for="fieldId('warehouse')">Склад назначения</label>
+        <input :id="fieldId('warehouse')" :value="destination" class="input" readonly />
+      </div>
       <div class="field">
         <label :for="fieldId('base')">{{ label('base') }}</label>
         <input :id="fieldId('base')" v-model="form.base" class="input" placeholder="Договор №…">
@@ -416,7 +442,7 @@ function exportCsv() {
       <table class="table items-table">
         <thead>
           <tr>
-            <th style="width:26%">{{ label('skuId') }}</th>
+            <th style="width:26%">{{ isDispatch ? label('skuId') : 'Сырьё из каталога' }}</th>
             <th style="width:10%" class="right-h">{{ label('qty') }}</th>
             <th style="width:9%">{{ label('unit') }}</th>
             <th style="width:13%" class="right-h">{{ label('price') }}</th>
@@ -428,36 +454,43 @@ function exportCsv() {
         <tbody>
           <tr v-for="(it, i) in form.items" :key="it.key">
             <td>
-              <CrmSelectField v-if="!isRawMaterial(it) || it.skuId === PASTE.id" v-model="it.skuId" :label="label('skuId')" :options="products"
-                hide-label searchable placeholder="— свободная позиция —" @change="onSku(it, $event)" />
-              <input v-model="it.name" class="input slim-in" style="margin-top:4px" aria-label="Наименование" placeholder="Наименование">
-              <label v-if="!isDispatch">Партия поставщика <input v-model.trim="it.lot" class="input slim-in" maxlength="200" /></label>
-              <template v-if="isRawMaterial(it)">
-                <span v-if="it.material === 'powder'" class="mini">Порошок (прежняя позиция)</span>
-                <label>{{ label('qcStatus') }}
-                  <select v-model="it.qcStatus" class="input slim-in">
-                    <option>Ожидается</option><option>Пройден</option><option>Отклонён</option>
-                  </select>
-                </label>
-              </template>
+              <CrmSelectField v-if="!receiptStockLocked" v-model="it.skuId"
+                :label="isDispatch ? label('skuId') : 'Сырьё из каталога'" :options="products"
+                hide-label searchable :required="!isDispatch"
+                :placeholder="isDispatch ? '— свободная позиция —' : 'Выберите сырьё'" @change="onSku(it, $event)" />
+              <input v-model="it.name" :readonly="!isDispatch" class="input slim-in" style="margin-top:4px"
+                aria-label="Наименование" placeholder="Наименование">
+              <label v-if="!isDispatch">Партия поставщика
+                <input v-model.trim="it.lot" :readonly="receiptStockLocked" class="input slim-in" maxlength="100" />
+              </label>
+              <label v-if="isRawMaterial(it)">{{ label('qcStatus') }}
+                <select v-model="it.qcStatus" :disabled="receiptStockLocked" class="input slim-in">
+                  <option>Ожидается</option><option>Пройден</option><option>Отклонён</option>
+                </select>
+              </label>
             </td>
-            <td><input v-model.number="it.qty" type="number" min="0" step="0.5" class="input slim-in num-in"></td>
             <td>
-              <select v-model="it.unit" class="input slim-in">
+              <input v-model.number="it.qty" :readonly="receiptStockLocked" type="number" min="0"
+                :step="isDispatch ? 'any' : itemUnit(it) === 'кг' ? '0.0001' : '1'"
+                :aria-label="label('qty')" class="input slim-in num-in">
+            </td>
+            <td>
+              <select v-if="isDispatch" v-model="it.unit" :aria-label="label('unit')" class="input slim-in">
                 <option v-if="it.unit && !UNITS.includes(it.unit)" :value="it.unit">{{ it.unit }}</option>
-                <option v-for="u in it.skuId === PASTE.id ? ['кг'] : (isRawMaterial(it) ? ['кг', 'т'] : UNITS)" :key="u">{{ u }}</option>
+                <option v-for="u in UNITS" :key="u">{{ u }}</option>
               </select>
+              <span v-else>{{ itemUnit(it) || '—' }}</span>
             </td>
             <td><input v-model.number="it.price" type="number" min="0" step="1" class="input slim-in num-in"></td>
             <td class="mono right"><b>{{ money(lineSum(it)) }}</b></td>
             <td><input v-model="it.note" class="input slim-in" placeholder="партия, срок…"></td>
-            <td><button class="btn ghost slim danger-text" title="Удалить строку" @click="removeRow(i)">✕</button></td>
+            <td><button v-if="!receiptStockLocked" class="btn ghost slim danger-text" title="Удалить строку" @click="removeRow(i)">✕</button></td>
           </tr>
         </tbody>
         <tfoot>
           <tr>
             <td colspan="2" class="text-muted">Итого позиций: {{ form.items.length }}</td>
-            <td colspan="2" class="mono right text-muted">{{ num(totalQty) }}</td>
+            <td colspan="2" class="mono right text-muted">{{ quantitiesByUnit || '—' }}</td>
             <td class="mono right">{{ money(totalPrice) }}</td>
             <td colspan="2"></td>
           </tr>
@@ -467,8 +500,8 @@ function exportCsv() {
 
     </fieldset>
     <div class="actionbar" style="margin-bottom:14px">
-      <button v-if="canWrite" class="btn slim" :disabled="saving" @click="addRow">＋ Строка</button>
-      <button v-if="canWrite && !isDispatch" class="btn slim" :disabled="saving" @click="addPasteRow">＋ Партия пасты</button>
+      <button v-if="canWrite && !receiptStockLocked" class="btn slim" :disabled="saving" @click="addRow">＋ Строка</button>
+      <button v-if="canWrite && !isDispatch && !receiptStockLocked" class="btn slim" :disabled="saving" @click="addPasteRow">＋ Партия пасты</button>
       <button class="btn slim ghost" @click="exportXls">⬇ Скачать .xls</button>
       <button class="btn slim ghost" @click="exportCsv">⬇ Скачать .csv</button>
     </div>
@@ -487,8 +520,8 @@ function exportCsv() {
       </div>
     </div>
 
-    <p v-if="!isDispatch && form.status === 'Принят'" class="mini">
-      При сохранении принятой поставки CRM автоматически оприходует позиции на выбранном складе.
+    <p v-if="!isDispatch && form.status === 'Принят' && !receiptStockLocked" class="mini">
+      При сохранении принятого поступления CRM оприходует позиции на складе сырья.
     </p>
     <div class="editor-actions">
       <button class="btn" :disabled="saving || busyLists.size > 0" @click="closeEditor">{{ canWrite ? 'Отмена' : 'Закрыть' }}</button>

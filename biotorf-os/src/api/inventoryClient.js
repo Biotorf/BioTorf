@@ -27,3 +27,14 @@ export const inventoryApi = {
   list: () => request(),
   post: (event) => request({ method: 'POST', body: JSON.stringify(event) }),
 };
+
+export async function listStockMovements(offset, limit = 150) {
+  const { authHeaders } = await import('./authClient');
+  const query = new URLSearchParams({ offset, limit });
+  const response = await fetch(COMMS_API_URL + '/api/inventory/movements?' + query, {
+    headers: authHeaders(),
+    signal: AbortSignal.timeout(8000),
+  });
+  if (!response.ok) throw new Error('Не удалось загрузить предыдущие складские движения.');
+  return response.json();
+}

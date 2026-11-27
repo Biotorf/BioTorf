@@ -1,5 +1,5 @@
 <script setup>
-import { isFinished, PASTE, stockTypes, stockUnit } from '@/data/stockCatalog';
+import { FINISHED, isFinished, isPackaging, PASTE, RAW, rawCatalog, stockTypes, stockUnit } from '@/data/stockCatalog';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useDbStore } from '@/stores/db';
 import { usePermissions } from '@/composables/usePermissions';
@@ -13,20 +13,22 @@ const db = useDbStore();
 const { canEditCollection } = usePermissions();
 const { money } = useFormatters();
 const filter = ref('');
-const category = ref('finished');
+const category = ref(FINISHED);
+const rawCategory = ref('');
+const allRaw = computed(() => rawCatalog(db.skus));
 const editor = ref(null);
 const page = ref(1);
 const pageSize = 24;
 const visible = computed(() => {
   const query = filter.value.trim().toLowerCase();
-  return [PASTE, ...db.skus].filter((row) =>
-    (category.value === 'finished' ? isFinished(row) : row.stockType === category.value) &&
+  const rows = category.value === FINISHED ? db.skus.filter(isFinished) : allRaw.value;
+  return rows.filter((row) =>
+    (category.value !== RAW || !rawCategory.value || isPackaging(row) === (rawCategory.value === 'packaging')) &&
     (!query || [row.name, row.id, row.line].join(' ').toLowerCase().includes(query)));
-
 });
 const pageCount = computed(() => Math.max(1, Math.ceil(visible.value.length / pageSize)));
 const shownProducts = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize));
-watch([filter, category], () => { page.value = 1; });
+watch([filter, category, rawCategory], () => { page.value = 1; });
 watch(pageCount, (count) => { page.value = Math.min(page.value, count); });
 const { covers, setCover } = useCrmPhotoCovers('skus', () => shownProducts.value.map((product) => product.id));
 
@@ -43,6 +45,14 @@ watch(galleryHeading, (heading) => {
   heading?.scrollIntoView({ block: 'nearest' });
 });
 
+function openNewProduct() {
+  editor.value = { record: null, initial: {
+    type: category.value,
+    unit: category.value === RAW && rawCategory.value !== 'packaging' ? 'kg' : 'pcs',
+    category: category.value === RAW && rawCategory.value === 'packaging' ? 'packaging' : '',
+  } };
+}
+
 function openPhotosForNewProduct(record) {
   if (!editor.value?.record && record?.id) location.hash = productPhotos(record.id);
 }
@@ -55,7 +65,7 @@ function openPhotosForNewProduct(record) {
         <h1 data-tour="products-view">Каталог товаров</h1>
         <p class="subtitle">Сырьё и упаковка для производства, готовая продукция для продаж.</p>
       </div>
-      <button v-if="canEditCollection('skus')" class="btn primary" data-tour="product-create" @click="editor = { record: null, initial: { stockType: category } }">Добавить товар</button>
+      <button v-if="canEditCollection('skus')" class="btn primary" data-tour="product-create" @click="openNewProduct">Добавить товар</button>
     </div>
     <CrmRowModal
       v-if="editor"
@@ -77,23 +87,35 @@ function openPhotosForNewProduct(record) {
     </section>
 
     <div class="toolbar">
+      <div class="actionbar" role="group" aria-label="Раздел каталога">
       <button v-for="(label, key) in stockTypes" :key="key" type="button" class="btn slim"
         :class="{ primary: category === key }" :aria-pressed="category === key" @click="category = key">{{ label }}</button>
+      </div>
+      <label v-if="category === RAW">
+        <span class="sr-only">Категория сырья</span>
+        <select v-model="rawCategory" class="select" aria-label="Категория сырья">
+          <option value="">Всё сырьё</option>
+          <option value="material">Материалы</option>
+          <option value="packaging">Тара и упаковка</option>
+        </select>
+      </label>
       <input v-model="filter" type="search" class="input" aria-label="Поиск товара" placeholder="Название или артикул" />
       <a href="#/registry?table=skus">Полный реестр товаров</a>
     </div>
     <div v-if="visible.length" class="product-grid">
       <article v-for="row in shownProducts" :key="row.id" class="panel product">
         <header class="product-summary">
-          <a class="product-cover" :href="productPhotos(row.id)" :aria-label="`Открыть фото товара ${row.name || row.id}`">
+          <a v-if="row.id !== PASTE.id" class="product-cover" :href="productPhotos(row.id)" :aria-label="`Открыть фото товара ${row.name || row.id}`">
             <CrmPhotoThumbnail collection="skus" :record-id="String(row.id)" :cover-id="covers.get(String(row.id))?.id ?? ''">
               <template #fallback><span class="product-photo-empty">Нет фото</span></template>
             </CrmPhotoThumbnail>
           </a>
+          <span v-else class="product-cover">{{ stockUnit(row) }}</span>
           <div>
             <div class="product-head">
               <h2>{{ row.name || row.id }}</h2>
-              <span v-if="row.line" class="pill">{{ row.line }}</span>
+              <span v-if="isPackaging(row)" class="pill">Тара и упаковка</span>
+              <span v-else-if="row.line" class="pill">{{ row.line }}</span>
             </div>
             <p class="subtitle">{{ [row.id, isFinished(row) && row.pack ? row.pack + ' л' : stockUnit(row), row.price != null && row.price !== '' ? money(row.price) : ''].filter(Boolean).join(' · ') }}</p>
           </div>

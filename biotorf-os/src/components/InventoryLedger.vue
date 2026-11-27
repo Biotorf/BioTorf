@@ -1,9 +1,9 @@
 <script setup>
-import { FINISHED_WAREHOUSE, isFinished, RAW_WAREHOUSE } from '@/data/stockCatalog';
+import { balanceWarehouseType, FINISHED, FINISHED_WAREHOUSE, isFinished, isStockFinished, RAW, RAW_WAREHOUSE, stockUnit, warehouseNames } from '@/data/stockCatalog';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import CrmSelectField from '@/components/CrmSelectField.vue';
 import { logisticsApi } from '@/api/logisticsClient';
-import { inventoryApi } from '@/api/inventoryClient';
+import { inventoryApi, listStockMovements } from '@/api/inventoryClient';
 import { usePermissions } from '@/composables/usePermissions';
 import { crmTitle } from '@/data/crmFields';
 import { useDbStore } from '@/stores/db';
@@ -45,11 +45,17 @@ const sourceTypes = {
 };
 const inventoryTypes = computed(() => canEdit('warehouse') ? movementTypes : ui.role === 'production' ? ['production'] : []);
 const balances = ref([]);
+const totals = ref([]);
 const logisticsDocuments = ref([]);
 const events = ref([]);
 const query = ref('');
-const warehouseFilter = ref('');
+const warehouseType = ref(RAW);
+const expandedGroups = ref(new Set());
 const tab = ref('balances');
+const nextMovementOffset = ref(null);
+const moreMovementsLoading = ref(false);
+const moreMovementsError = ref('');
+let movementsVersion = 0;
 const loading = ref(false);
 const saving = ref(false);
 const busyWarehouses = reactive(new Set());
@@ -65,13 +71,14 @@ const canPost = computed(() => ready.value && !unavailable.value && !loading.val
 let lastSubmission = null;
 let nextLineKey = 0;
 const lotListId = useId();
-const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3 });
-const signedNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 3, signDisplay: 'exceptZero' });
+const number = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 });
+const signedNumber = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4, signDisplay: 'exceptZero' });
 const date = new Intl.DateTimeFormat('ru-RU', { dateStyle: 'short', timeStyle: 'short' });
 
 const labelSku = (sku) => sku === 'POWDER' ? 'Порошок-концентрат'
   : sku === 'PASTE' ? 'Паста-концентрат' : db.skuById(sku)?.name || sku;
-const unitFor = (sku) => (['POWDER', 'PASTE'].includes(sku) || db.skuById(sku)?.stockType === 'raw' || balances.value.some((row) => row.sku === sku && row.unit === 'кг')) ? 'кг' : 'шт.';
+const unitFor = (sku) => ['POWDER', 'PASTE'].includes(sku) ? 'кг'
+  : balances.value.find((row) => row.sku === sku)?.unit || stockUnit(db.skuById(sku));
 function qty(value) {
   return value == null || value === '' ? '—' : number.format(Number(value));
 }
@@ -84,17 +91,45 @@ function includesQuery(values) {
   const term = query.value.trim().toLowerCase();
   return !term || values.some((value) => String(value ?? '').toLowerCase().includes(term));
 }
-const visibleBalances = computed(() => balances.value.filter((row) => Number(row.onHand) > 0 && (!warehouseFilter.value || warehouseFilter.value === row.warehouse) &&
-  includesQuery([row.sku, labelSku(row.sku), row.lot, row.warehouse, ...Object.keys(row.reservations || {})])));
+const unsortedLots = computed(() => balances.value.filter((row) => !balanceWarehouseType(row) && Number(row.onHand) > 0));
+const visibleGroups = computed(() => {
+  const groups = new Map();
+  const serverTotals = new Map(totals.value.filter((row) => row.warehouseType === warehouseType.value)
+    .map((row) => [row.catalogItemId + (row.stockUnit === 'kg' ? ':кг' : ':шт.'), row]));
+  for (const row of balances.value) {
+    if (balanceWarehouseType(row) !== warehouseType.value || Number(row.onHand) <= 0) continue;
+    const key = row.sku + ':' + row.unit;
+    if (!groups.has(key)) {
+      groups.set(key, { key, sku: row.sku, unit: row.unit, lots: [], onHand: 0, reserved: 0, available: 0 });
+    }
+    const group = groups.get(key);
+    group.lots.push(row);
+    for (const field of ['onHand', 'reserved', 'available']) group[field] += Number(row[field]);
+  }
+  return [...groups.values()].filter((group) => includesQuery([
+    group.sku, labelSku(group.sku), ...group.lots.flatMap((row) => [row.lot, ...Object.keys(row.reservations || {})]),
+  ])).map((group) => ({ ...group, ...serverTotals.get(group.key) }));
+});
 const selectedBalance = ref(null);
+function selectWarehouse(type) {
+  warehouseType.value = type;
+  selectedBalance.value = null;
+  tab.value = 'balances';
+}
+function toggleLots(key) {
+  if (expandedGroups.value.has(key)) expandedGroups.value.delete(key);
+  else expandedGroups.value.add(key);
+}
 function openBalanceHistory(row) {
   selectedBalance.value = row;
   query.value = '';
   tab.value = 'history';
 }
+function sameLot(line, balance) {
+  return ['sku', 'lot', 'warehouse', 'unit'].every((key) => line[key] === balance[key]);
+}
 const visibleEvents = computed(() => events.value.filter((event) =>
-  (!selectedBalance.value || event.lines?.some((line) =>
-    ['sku', 'lot', 'warehouse', 'unit'].every((key) => line[key] === selectedBalance.value[key]))) &&
+  (!selectedBalance.value || event.lines?.some((line) => sameLot(line, selectedBalance.value))) &&
   includesQuery([eventLabel(event), event.reference, event.orderId, event.createdBy, event.source?.id,
     ...(event.lines || []).flatMap((line) => [labelSku(line.sku), line.sku, line.lot, line.warehouse])])));
 const knownWarehouses = computed(() => [...new Set([
@@ -107,7 +142,7 @@ const knownLots = computed(() => [...new Set(balances.value.map((row) => row.lot
 const finishedSkus = computed(() => [...new Set([
   ...(db.skus || []).filter(isFinished).map((row) => row.id),
   ...balances.value.map((row) => row.sku),
-])].filter((sku) => !['POWDER', 'PASTE'].includes(sku) && (!db.skuById(sku)?.stockType || db.skuById(sku).stockType === 'finished')));
+])].filter((sku) => !['POWDER', 'PASTE'].includes(sku) && isFinished(db.skuById(sku))));
 const receiptSku = (type) => ({ receipt_paste: 'PASTE', receipt_powder: 'POWDER' })[type];
 const sourceRows = computed(() => {
   const type = form.value?.type;
@@ -115,7 +150,7 @@ const sourceRows = computed(() => {
   const rows = table === 'logistics' ? logisticsDocuments.value : db.data[table] || [];
   if (receiptSku(type)) return rows.filter((row) => row.kind === 'supply' && row.status === 'Принят'
     && row.items?.some((item) => item.material?.toUpperCase() === receiptSku(type) && item.qcStatus === 'Пройден'));
-  if (type === 'production') return rows.filter((row) => row.status === 'Завершено' && db.skuById(row.sku)?.stockType !== 'finished' && ['Пройден', 'Отклонён'].includes(row.qcStatus));
+  if (type === 'production') return rows.filter((row) => row.status === 'Завершено' && !isStockFinished(db.skuById(row.sku)) && ['Пройден', 'Отклонён'].includes(row.qcStatus));
   if (table === 'logistics') return rows.filter((row) => row.kind === 'dispatch' && !row.shipmentId);
   return rows;
 });
@@ -137,7 +172,12 @@ function setWarehouseBusy(row, busy) {
 
 function accept(data) {
   balances.value = data.balances;
+  totals.value = Array.isArray(data.totals) ? data.totals : [];
   events.value = data.events;
+  nextMovementOffset.value = Number.isInteger(data.nextMovementOffset)
+    ? data.nextMovementOffset : (data.events.length === 150 ? data.events.length : null);
+  movementsVersion++;
+  moreMovementsError.value = '';
   if (!ready.value && selectedSource.value && form.value?.lines?.every((row) => !row.warehouse)) {
     prefillSource(selectedSource.value);
   }
@@ -151,7 +191,9 @@ function useLegacyMode() {
   ready.value = false;
   unavailable.value = true;
   balances.value = [];
+  totals.value = [];
   events.value = [];
+  nextMovementOffset.value = null;
   tab.value = 'balances';
   emit('legacy-mode', true);
 }
@@ -174,13 +216,15 @@ function line(sku = '', warehouse = '', lot = '', qty = '') {
 }
 function changeType() {
   const draft = form.value;
-  const warehouse = draft.lines[0]?.warehouse || '';
+  const warehouse = draft.lines[0]?.warehouse || warehouseNames[warehouseType.value];
+  const destination = receiptSku(draft.type) ? RAW_WAREHOUSE
+    : ['dispatch', 'return', 'reserve', 'release'].includes(draft.type) ? FINISHED_WAREHOUSE : warehouse;
   draft.collection = sourceTypes[draft.type]?.[0] || '';
   draft.sourceId = '';
   draft.orderId = '';
   draft.lines = draft.type === 'production'
-    ? [line('PASTE', warehouse), line('', warehouse)]
-    : [line(receiptSku(draft.type) || '', warehouse)];
+    ? [line('PASTE', RAW_WAREHOUSE), line('', FINISHED_WAREHOUSE)]
+    : [line(receiptSku(draft.type) || '', destination)];
 }
 function showForm(type = canEdit('warehouse') && balances.value.length ? 'receipt_paste' : inventoryTypes.value[0], source = {}, orderId = '') {
   if (!canPost.value || !inventoryTypes.value.includes(type)) return;
@@ -254,7 +298,7 @@ async function showRemoveBalance(row) {
   if (!canPost.value || !canEdit('warehouse') || form.value || Number(row.reserved)) return;
   showForm('adjustment');
   form.value.removeBalance = row;
-  form.value.lines = [line(row.sku, row.warehouse, row.lot, '-' + row.onHand)];
+  form.value.lines = [{ ...line(row.sku, row.warehouse, row.lot, '-' + row.onHand), unit: row.unit }];
   await nextTick();
   removeReason.value?.focus();
 }
@@ -295,12 +339,12 @@ function toPayload() {
   }
   const lines = draft.lines.map((row, index) => {
     const amount = row.qty.trim().replace(',', '.');
-    const unit = unitFor(row.sku);
+    const unit = row.unit || unitFor(row.sku);
     const quantity = Number(amount);
-    if (!row.sku || !row.lot.trim() || !row.warehouse.trim() || !/^-?\d+(\.\d{1,3})?$/.test(amount)
-      || Math.abs(quantity) > 1e12 || !quantity || (unit === 'шт.' && !Number.isInteger(quantity))
+    if (!row.sku || !row.lot.trim() || !row.warehouse.trim() || !/^-?\d+(\.\d{1,4})?$/.test(amount)
+      || Math.abs(quantity) >= 1e11 || !quantity || (unit === 'шт.' && !Number.isInteger(quantity))
       || (draft.type !== 'adjustment' && quantity < 0)) {
-      throw new Error(`Строка ${index + 1}. Укажите товар, партию, склад и количество (целое для шт., до трёх знаков после запятой для кг).`);
+      throw new Error(`Строка ${index + 1}. Укажите товар, партию, склад и количество (целое для шт., до четырёх знаков после запятой для кг).`);
     }
     return { sku: row.sku, lot: row.lot.trim(), warehouse: row.warehouse.trim(), unit, qty: amount };
   });
@@ -341,6 +385,23 @@ async function submit() {
     saving.value = false;
   }
 }
+async function loadPreviousMovements() {
+  if (moreMovementsLoading.value || nextMovementOffset.value == null) return;
+  const version = movementsVersion;
+  moreMovementsLoading.value = true;
+  moreMovementsError.value = '';
+  try {
+    const page = await listStockMovements(nextMovementOffset.value);
+    if (version !== movementsVersion) return;
+    const seen = new Set(events.value.map((event) => event.id));
+    events.value.push(...page.items.filter((event) => !seen.has(event.id)));
+    nextMovementOffset.value = page.nextOffset ?? null;
+  } catch (error) {
+    moreMovementsError.value = error.message;
+  } finally {
+    moreMovementsLoading.value = false;
+  }
+}
 function recordLink(table, id) {
   return '#/registry?' + new URLSearchParams({ table, id });
 }
@@ -374,7 +435,10 @@ onBeforeUnmount(() => {
   <section class="inventory">
     <div class="inventory-bar">
       <div v-if="ready" class="actionbar">
-        <button class="btn slim" data-tour="warehouse-balance" :class="{ primary: tab === 'balances' }" :aria-pressed="tab === 'balances'" @click="selectedBalance = null; tab = 'balances'">Остатки</button>
+        <button class="btn slim" data-tour="warehouse-balance" :class="{ primary: tab === 'balances' && warehouseType === RAW }"
+          :aria-pressed="tab === 'balances' && warehouseType === RAW" @click="selectWarehouse(RAW)">Склад сырья</button>
+        <button class="btn slim" :class="{ primary: tab === 'balances' && warehouseType === FINISHED }"
+          :aria-pressed="tab === 'balances' && warehouseType === FINISHED" @click="selectWarehouse(FINISHED)">Склад ГП</button>
         <button class="btn slim" :class="{ primary: tab === 'history' }" :aria-pressed="tab === 'history'" @click="selectedBalance = null; tab = 'history'">Журнал движений</button>
       </div>
       <div class="actionbar">
@@ -451,45 +515,66 @@ onBeforeUnmount(() => {
     <p v-if="!ready && loading" role="status">Загрузка складского журнала…</p>
     <div v-if="ready">
       <div class="toolbar inventory-filter">
-        <select v-model="warehouseFilter" class="select" aria-label="Фильтр по складу">
-          <option value="">Все склады</option>
-          <option v-for="warehouse in knownWarehouses" :key="warehouse">{{ warehouse }}</option>
-        </select>
         <input v-model="query" class="input" aria-label="Поиск по складу" placeholder="Товар, партия, склад или заказ" type="search" />
       </div>
       <div v-if="tab === 'balances'" class="table-wrap">
         <table class="table">
-          <thead><tr><th>Товар</th><th>Партия</th><th>Склад</th><th>Ед.</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Действия</th></tr></thead>
+          <thead><tr><th>Товар</th><th>Ед.</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Партии</th></tr></thead>
           <tbody>
-            <tr v-for="row in visibleBalances" :key="JSON.stringify([row.sku, row.lot, row.warehouse, row.unit])">
-              <td><b>{{ labelSku(row.sku) }}</b><div class="mini">{{ row.sku }}</div></td>
-              <td>{{ row.lot }}</td><td>{{ row.warehouse }}</td><td>{{ row.unit }}</td>
-              <td>{{ qty(row.onHand) }}</td>
-              <td>{{ qty(row.reserved) }}
-                <details v-if="Object.keys(row.reservations || {}).length">
-                  <summary class="mini">Заказы</summary>
-                  <div v-for="(amount, id) in row.reservations" :key="id"><a :href="recordLink('orders', id)">{{ db.orderById(id)?.number || id }}</a> · {{ qty(amount) }}</div>
-                </details>
-              </td>
-              <td><b>{{ qty(row.available) }}</b></td>
-              <td class="actionbar">
-                <button type="button" class="btn slim" @click="openBalanceHistory(row)">Движения партии</button>
-                <button v-if="canEdit('warehouse')" type="button" class="btn slim ghost danger-text"
-                  :disabled="!canPost || !!form || Number(row.reserved) > 0"
-                  @click="showRemoveBalance(row)">Удалить</button>
-                <span v-if="canEdit('warehouse') && Number(row.reserved) > 0" class="mini">Сначала снимите резерв</span>
-              </td>
-            </tr>
-            <tr v-if="!visibleBalances.length"><td colspan="8" class="empty">{{ query ? 'По этому запросу партий нет.' : 'Остатков в складском журнале пока нет.' }}</td></tr>
+            <template v-for="group in visibleGroups" :key="group.key">
+              <tr>
+                <td><b>{{ labelSku(group.sku) }}</b><div class="mini">{{ group.sku }}</div></td>
+                <td>{{ group.unit }}</td>
+                <td>{{ qty(group.onHand) }}</td><td>{{ qty(group.reserved) }}</td><td><b>{{ qty(group.available) }}</b></td>
+                <td><button type="button" class="btn slim ghost" :aria-expanded="expandedGroups.has(group.key)" @click="toggleLots(group.key)">
+                  {{ expandedGroups.has(group.key) ? 'Скрыть партии' : `Показать партии (${group.lots.length})` }}
+                </button></td>
+              </tr>
+              <tr v-if="expandedGroups.has(group.key)">
+                <td colspan="6" class="lot-details">
+                  <table class="table">
+                    <thead><tr><th>Партия</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Действия</th></tr></thead>
+                    <tbody>
+                      <tr v-for="row in group.lots" :key="JSON.stringify([row.lot, row.warehouse])">
+                        <td>{{ row.lot }}</td><td>{{ qty(row.onHand) }}</td>
+                        <td>{{ qty(row.reserved) }}
+                          <details v-if="Object.keys(row.reservations || {}).length">
+                            <summary class="mini">Заказы</summary>
+                            <div v-for="(amount, id) in row.reservations" :key="id"><a :href="recordLink('orders', id)">{{ db.orderById(id)?.number || id }}</a> · {{ qty(amount) }}</div>
+                          </details>
+                        </td>
+                        <td>{{ qty(row.available) }}</td>
+                        <td class="actionbar">
+                          <button type="button" class="btn slim" @click="openBalanceHistory(row)">Движения партии</button>
+                          <button v-if="canEdit('warehouse')" type="button" class="btn slim ghost danger-text"
+                            :disabled="!canPost || !!form || Number(row.reserved) > 0"
+                            @click="showRemoveBalance(row)">Удалить</button>
+                          <span v-if="canEdit('warehouse') && Number(row.reserved) > 0" class="mini">Сначала снимите резерв</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </td>
+              </tr>
+            </template>
+            <tr v-if="!visibleGroups.length"><td colspan="6" class="empty">{{ query ? 'Товары не найдены.' : 'На этом складе пока нет остатков.' }}</td></tr>
           </tbody>
         </table>
+        <details v-if="unsortedLots.length" class="unmapped-lots">
+          <summary>Исторические партии для сверки ({{ unsortedLots.length }})</summary>
+          <ul>
+            <li v-for="row in unsortedLots" :key="JSON.stringify([row.sku, row.lot, row.warehouse, row.unit])">
+              {{ labelSku(row.sku) }} · {{ row.lot }} · {{ row.warehouse }} · {{ qty(row.onHand) }} {{ row.unit }}
+              <button type="button" class="btn slim ghost" @click="openBalanceHistory(row)">Движения партии</button>
+            </li>
+          </ul>
+        </details>
       </div>
       <div v-else class="table-wrap">
         <p v-if="selectedBalance" class="mini">Движения партии {{selectedBalance.lot}} · {{selectedBalance.warehouse}}
           <button type="button" class="btn slim ghost" @click="selectedBalance = null">Показать все</button>
         </p>
         <p v-if="canEdit('warehouse')" class="mini">Чтобы убрать ошибочное движение из расчёта остатков, нажмите «Отменить операцию (сторно)».</p>
-        <p v-if="events.length === 150" class="mini history-limit">Показаны последние 150 операций.</p>
         <table class="table">
           <thead><tr><th>Дата</th><th>Движение</th><th>Позиции</th><th>Основание</th><th>Сотрудник</th><th v-if="canEdit('warehouse')">Действие</th></tr></thead>
           <tbody>
@@ -513,6 +598,10 @@ onBeforeUnmount(() => {
             <tr v-if="!visibleEvents.length"><td :colspan="canEdit('warehouse') ? 6 : 5" class="empty">{{ query ? 'Движения не найдены.' : 'Проведённых движений пока нет.' }}</td></tr>
           </tbody>
         </table>
+        <p v-if="moreMovementsError" class="mini danger-text" role="alert">{{ moreMovementsError }}</p>
+        <button v-if="nextMovementOffset != null" type="button" class="btn slim ghost" :disabled="moreMovementsLoading" @click="loadPreviousMovements">
+          {{ moreMovementsLoading ? 'Загрузка…' : 'Предыдущие движения' }}
+        </button>
       </div>
     </div>
   </section>
@@ -530,7 +619,8 @@ onBeforeUnmount(() => {
 .operation-footer { justify-content: flex-start; margin-top: 6px; }
 .inventory-filter { margin: 12px 0; }
 .prefill { justify-self: start; }
-.history-limit { margin: 6px 8px; }
+.lot-details { padding: 0 8px 8px 24px; }
+.unmapped-lots { margin: 12px 0; }
 .inventory-filter input { max-width: 340px; }
 .ledger-lines { min-width: 180px; white-space: normal; overflow-wrap: anywhere; }
 .ledger-lines > div + div { margin-top: 4px; }

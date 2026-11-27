@@ -10,7 +10,7 @@ const SCHEMAS = {
   shipments:  ['id', 'number', 'orderId', 'farmId', 'journeyId', 'date', 'planDate', 'carrier', 'vehicle', 'transport', 'driver', 'plate', 'route', 'items', 'amount', 'status', 'received'],
   tasks:      ['id', 'title', 'owner', 'due', 'priority', 'status', 'refKind', 'refId'],
   contacts:   ['id', 'farmId', 'name', 'role', 'phone', 'whatsapp', 'telegram', 'email', 'primary'],
-  skus:       ['id', 'name', 'stockType', 'components', 'line', 'pack', 'recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'status', 'category', 'unit', 'price', 'stock', 'notes'],
+  skus:       ['id', 'name', 'type', 'stockType', 'components', 'line', 'pack', 'recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'status', 'category', 'unit', 'price', 'stock', 'notes'],
   warehouse:  ['id', 'sku', 'batch', 'qty', 'reserved', 'unit', 'warehouse', 'expiry', 'status', 'orderId'],
   production: ['id', 'date', 'sku', 'product', 'lot', 'qty', 'unit', 'plannedVolumeL', 'recipeVersion', 'plannedPasteKg', 'plannedPowderKg', 'status', 'supplyId', 'inputLot', 'pasteUsedKg', 'powderUsedKg', 'actualQty', 'qcStatus', 'shift', 'operator', 'notes', 'orderId'],
   pilots:     ['id', 'title', 'farmId', 'dealId', 'journeyId', 'crop', 'area', 'startDate', 'endDate', 'nextCheck', 'control', 'goal', 'status', 'owner', 'result'],
@@ -130,6 +130,7 @@ export function crmReferences(coll, record) {
 }
 
 export function crmFieldLabel(coll, key) {
+  if (coll === 'skus' && key === 'type') return 'Тип товара';
   if (coll === 'farms' && key === 'name') return 'Имя или название';
   if (coll === 'farms' && key === 'type') return 'Тип клиента';
   if (coll === 'clientDocs' && key === 'type') return 'Тип документа';

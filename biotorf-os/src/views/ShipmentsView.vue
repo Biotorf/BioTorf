@@ -67,7 +67,15 @@ const filtered = computed(() => {
 });
 
 const sumOf = (d) => (d.items || []).reduce((s, it) => s + (Number(it.qty) || 0) * (Number(it.price) || 0), 0);
-const qtyOf = (d) => (d.items || []).reduce((s, it) => s + (Number(it.qty) || 0), 0);
+function qtyOf(doc) {
+  const totals = new Map();
+  for (const item of doc.items || []) {
+    const unit = item.unit || '';
+    totals.set(unit, (totals.get(unit) || 0) + (Number(item.qty) || 0));
+  }
+  if (totals.size === 1) return totals.values().next().value;
+  return [...totals].map(([unit, qty]) => [num(qty), unit].filter(Boolean).join(' ')).join(' · ');
+}
 
 const stats = computed(() => ({
   count: docs.value.length,
@@ -170,11 +178,11 @@ function canPostDispatch(doc) {
       <div>
         <h1 data-tour="supply-view">Поставки и отгрузки</h1>
         <ManualLink />
-        <div class="subtitle">Приёмка пасты и доставка готовой продукции.</div>
+        <div class="subtitle">Поступления сырья и доставка готовой продукции.</div>
       <BackendBadge collection="shipments" />
       </div>
       <div v-if="canEdit('shipments')" class="actionbar">
-        <button class="btn primary" data-tour="supply-create" @click="openEditor()">{{ tab === 'supply' ? 'Новая поставка' : 'Новая отгрузка' }}</button>
+        <button class="btn primary" data-tour="supply-create" @click="openEditor()">{{ tab === 'supply' ? 'Новое поступление' : 'Новая отгрузка' }}</button>
       </div>
     </div>
 
@@ -189,10 +197,10 @@ function canPostDispatch(doc) {
 
     <div class="chips" style="margin-bottom:16px">
       <button class="btn slim" :class="{ primary: tab === 'dispatch' }" @click="locationTab('dispatch')">
-        ➜ Выгрузки (отгрузки)
+        Отгрузки
       </button>
       <button class="btn slim" :class="{ primary: tab === 'supply' }" @click="locationTab('supply')">
-        ⬅ Поставки (приход)
+        Поступления сырья
       </button>
       <span v-if="syncing" class="mini right">синхронизация…</span>
     </div>

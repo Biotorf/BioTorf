@@ -89,10 +89,13 @@ def main(src: str) -> None:
     # таблицы comms/chat_drafts могут отсутствовать в очень старых БД
     have = {r["name"] for r in sconn.execute(
         "SELECT name FROM sqlite_master WHERE type='table'")}
-    if "comms" in have:
-        _upgrade_legacy_sqlite(sconn)
-
+    if "stock_catalog_items" in have:
+        sys.exit("Источник использует типизированный склад. Старый импортёр не переносит его проекцию.")
     with pg.connect() as pconn:
+        if pconn.execute("SELECT to_regclass('stock_catalog_items')").fetchone()[0]:
+            sys.exit("Приёмник использует типизированный склад. Старый импортёр нарушит сверку остатков.")
+        if "comms" in have:
+            _upgrade_legacy_sqlite(sconn)
         total = 0
         for table, cols, conf, do_update in TABLES:
             if table not in have:

@@ -223,6 +223,9 @@ def _write_crm_record(tx, coll, document, rid, current, *, actor, allow_new_auto
             if document.get("stockEventId") and document.get("stockEventId") != (current or {}).get("stockEventId"):
                 return get_record(tx, coll, rid)
     saved = _write(tx, coll, document, rid)
+    if coll == "skus":
+        import stock_migration
+        stock_migration.sync_item(tx, saved)
     _invoice_automation(tx, coll, rid, current, saved, actor=actor, allow_new=allow_new_automation)
     return saved
 
@@ -269,11 +272,20 @@ def _protect_stock_history(tx, coll, ids):
         wanted = set(ids)
         if not wanted:
             return
+        if wanted & inventory.RAW_SKUS:
+            raise ValueError("Системные позиции сырья сохраняются для складского учёта.")
         if any(row["sku"] in wanted for row in list_records(tx, inventory.BALANCES)):
             raise ValueError("Товары со складской историей удалить нельзя.")
         if any(item["sku"] in wanted for sku in list_records(tx, "skus") if sku["id"] not in wanted
                for item in (sku.get("components") or []) if isinstance(item, dict) and "sku" in item):
             raise ValueError("Сначала исключите товар из рецептур.")
+
+
+def _remove_stock_items(tx, coll, ids):
+    if coll == "skus":
+        import stock_migration
+        for rid in ids:
+            stock_migration.remove_item(tx, rid)
 
 
 def delete(conn, coll: str, rid: str, expected_revision=None, *, actor: str = "CRM") -> bool:
@@ -284,6 +296,7 @@ def delete(conn, coll: str, rid: str, expected_revision=None, *, actor: str = "C
         if expected_revision is not None and expected_revision != current["_updatedAt"]:
             raise ConflictError(coll, rid)
         _protect_stock_history(tx, coll, [rid])
+        _remove_stock_items(tx, coll, [rid])
         _remember_deletions(tx, coll, rid)
         tx.execute("DELETE FROM crm_records WHERE coll=? AND id=?", (coll, rid))
         _invoice_automation(tx, coll, rid, current, None, actor=actor)
@@ -351,6 +364,7 @@ def put_state(conn, payload: dict, *, actor: str = "CRM") -> dict:
                 if rec["_expectedRev"] != current["_updatedAt"]:
                     raise ConflictError(coll, rid)
                 _protect_stock_history(tx, coll, [rid])
+                _remove_stock_items(tx, coll, [rid])
                 _remember_deletions(tx, coll, rid)
                 tx.execute("DELETE FROM crm_records WHERE coll=? AND id=?", (coll, rid))
                 if coll == "invoices":
@@ -406,7 +420,9 @@ def import_collection(conn, coll: str, records: list, mode: str = "merge", *,
             if coll == "invoices":
                 replaced_invoices = {row["id"]: row for row in list_records(tx, coll)}
             previous_ids = [row[0] for row in tx.execute("SELECT id FROM crm_records WHERE coll=?", (coll,)).fetchall()]
-            _protect_stock_history(tx, coll, (rid for rid in previous_ids if rid not in seen))
+            removed_ids = [rid for rid in previous_ids if rid not in seen]
+            _protect_stock_history(tx, coll, removed_ids)
+            _remove_stock_items(tx, coll, removed_ids)
             _remember_deletions(tx, coll)
             # Сохраняем вложения карточки, если её ID остаётся в новой таблице.
             tx.executemany("DELETE FROM crm_records WHERE coll=? AND id=?",
@@ -443,7 +459,9 @@ def wipe_collection(conn, coll: str, *, actor: str = "CRM") -> int:
             for row in list_records(tx, coll):
                 _invoice_automation(tx, coll, row["id"], row, None, actor=actor)
         if coll in {"production", "skus"}:
-            _protect_stock_history(tx, coll, (row["id"] for row in list_records(tx, coll)))
+            ids = [row["id"] for row in list_records(tx, coll)]
+            _protect_stock_history(tx, coll, ids)
+            _remove_stock_items(tx, coll, ids)
         _remember_deletions(tx, coll)
         return tx.execute("DELETE FROM crm_records WHERE coll=?", (coll,)).rowcount
 

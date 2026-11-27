@@ -3,11 +3,12 @@
 import hashlib
 import json
 import re
-from uuid import uuid4
 from decimal import Decimal, InvalidOperation
+from uuid import uuid4
 
 import crm
 import logistics
+import stock_catalog
 
 RAW_SKUS = frozenset({"POWDER", "PASTE"})
 EVENTS = "inventoryEvents"
@@ -56,9 +57,9 @@ def _number(value, unit: str) -> Decimal:
         raise ValueError("Количество должно быть числом")
     try:
         number = Decimal(str(value).strip().replace(",", "."))
-        quantum = Decimal("0.001") if unit == "кг" else Decimal("1")
-        if not number.is_finite() or abs(number) > Decimal("1000000000000") or number.quantize(quantum) != number:
-            raise ValueError("Укажите до трёх знаков после запятой для кг и целое число для шт.")
+        quantum = Decimal("0.0001") if unit == "кг" else Decimal("1")
+        if not number.is_finite() or abs(number) > Decimal("99999999999.9999") or number.quantize(quantum) != number:
+            raise ValueError("Укажите до четырёх знаков после запятой для кг и целое число для шт.")
         return number.quantize(quantum)
     except (InvalidOperation, ArithmeticError) as exc:
         raise ValueError("Некорректное количество") from exc
@@ -80,21 +81,62 @@ def _clean(record: dict) -> dict:
     return {key: value for key, value in record.items() if key not in {"_updatedAt", "requestHash"}}
 
 
-def get_state(conn, event: dict | None = None) -> dict:
+def get_state(conn, event: dict | None = None, *, warehouse_type=None, catalog_item_id=None) -> dict:
+    import stock_migration
+
     rows = conn.execute(
         "SELECT id,data,updated,coll FROM crm_records WHERE coll IN (?,?) ORDER BY updated DESC,id",
         (BALANCES, EVENTS),
     ).fetchall()
-    data = {"balances": [], "events": []}
+    mapping = stock_migration.lot_types(conn)
+    data = {"balances": [], "events": [], "totals": []}
+    computed_totals = {}
+    catalog_dimensions = {product["id"]: (stock_catalog.item_type(product), stock_catalog.item_unit(product))
+                          for product in crm.list_records(conn, "skus")}
+    catalog_dimensions.update({sku: (stock_catalog.RAW, "kg") for sku in RAW_SKUS})
     for row in rows:
         if row[3] == BALANCES:
-            data["balances"].append(_clean(crm._row_to_rec(row)))
+            balance = _clean(crm._row_to_rec(row))
+            warehouse = stock_migration.lot_type(conn, balance, mapped=mapping)
+            stock_unit = stock_catalog.UNIT_ALIASES.get(balance["unit"])
+            if (warehouse, stock_unit) != catalog_dimensions.get(balance["sku"]):
+                warehouse = None
+            balance["warehouseType"] = warehouse
+            balance["catalogItemId"] = balance["sku"]
+            if (warehouse_type and warehouse_type != warehouse) or (catalog_item_id and catalog_item_id != balance["sku"]):
+                continue
+            data["balances"].append(balance)
+            if warehouse:
+                key = (balance["sku"], warehouse)
+                total = computed_totals.setdefault(key, {
+                    "catalogItemId": balance["sku"], "warehouseType": warehouse,
+                    "stockUnit": stock_unit,
+                    "onHand": Decimal(0), "reserved": Decimal(0), "available": Decimal(0),
+                })
+                for field in ("onHand", "reserved", "available"):
+                    total[field] += Decimal(balance[field])
         elif len(data["events"]) < 150:
             data["events"].append(_clean(crm._row_to_rec(row)))
     data["balances"].sort(key=lambda row: (row["warehouse"], row["sku"], row["lot"]))
+    totals = stock_migration.balance_totals(conn)
+    if totals is None:
+        totals = [{**total, **{key: _decimal(total[key]) for key in ("onHand", "reserved", "available")}}
+                  for total in computed_totals.values()]
+    data["totals"] = [total for total in totals if
+                      (not warehouse_type or total["warehouseType"] == warehouse_type) and
+                      (not catalog_item_id or total["catalogItemId"] == catalog_item_id)]
     if event:
         data["event"] = _clean(event)
     return data
+
+
+def movement_page(conn, offset, limit):
+    rows = conn.execute(
+        "SELECT id,data,updated FROM crm_records WHERE coll=? ORDER BY updated DESC,id LIMIT ? OFFSET ?",
+        (EVENTS, limit + 1, offset),
+    ).fetchall()
+    return {"items": [_clean(crm._row_to_rec(row)) for row in rows[:limit]],
+            "nextOffset": offset + limit if len(rows) > limit else None}
 
 
 def _normalize(raw: dict) -> dict:
@@ -225,7 +267,39 @@ def _check_document_lines(lines: list[dict], limits: dict) -> None:
             raise ValueError(f"Количество SKU «{sku}» превышает указанное в документе")
 
 
-def receipt_lines(tx, doc: dict, kind: str, *, fallback_warehouse: str = "") -> list[dict]:
+def prepare_raw_receipt(tx, document):
+    """Enforce the new receiving flow before storing or posting the document."""
+    from datetime import date
+
+    if document.get("warehouse") and stock_catalog.warehouse_type(document["warehouse"]) != stock_catalog.RAW:
+        raise ValueError("Поступления принимаются только на склад сырья.")
+    document["warehouse"] = stock_catalog.RAW_WAREHOUSE
+    document["receiptModel"] = stock_catalog.RAW
+    if document.get("status") == "Принят":
+        try:
+            document["date"] = date.fromisoformat(document.get("date") or "").isoformat()
+        except ValueError as exc:
+            raise ValueError("Укажите дату поступления.") from exc
+        if not str(document.get("party") or "").strip():
+            raise ValueError("Укажите поставщика сырья.")
+    for row in document.get("items", []):
+        if not any(row.get(key) for key in ("skuId", "name", "material")):
+            continue
+        sku = str(row.get("skuId") or "").strip()
+        item = stock_catalog.catalog_item(tx, sku)
+        stock_unit = stock_catalog.item_unit(item)
+        if stock_catalog.item_type(item) != stock_catalog.RAW or item.get("archived") or not stock_unit:
+            raise ValueError("В поступлении выбирайте позиции из каталога сырья.")
+        unit = stock_catalog.UNIT_ALIASES.get(str(row.get("unit") or "").strip())
+        if unit != stock_unit:
+            raise ValueError(f"Для «{item.get('name') or sku}» выберите единицу «{stock_catalog.LEDGER_UNITS[stock_unit]}».")
+        row["skuId"] = sku
+        row["name"] = item.get("name") or sku
+        row["unit"] = stock_catalog.LEDGER_UNITS[stock_unit]
+        row["material"] = "paste" if sku == "PASTE" else ""
+
+
+def receipt_lines(tx, doc: dict, kind: str, *, fallback_warehouse: str = "", preserve_history: bool = False) -> list[dict]:
     material = RECEIPT_TYPES[kind]
     warehouse = str(doc.get("warehouse") or "").strip() or fallback_warehouse
     lines = []
@@ -252,20 +326,19 @@ def receipt_lines(tx, doc: dict, kind: str, *, fallback_warehouse: str = "") -> 
             product = crm.get_record(tx, "skus", sku) if sku and sku not in RAW_SKUS else None
             if not product:
                 raise ValueError("Выберите товар из каталога для каждой позиции поставки.")
-            stock_type = product.get("stockType")
-            if stock_type:
-                from manufacturing import RAW_WAREHOUSE, FINISHED_WAREHOUSE
-                destination = FINISHED_WAREHOUSE if stock_type == "finished" else RAW_WAREHOUSE
+            stock_type = stock_catalog.item_type(product)
+            stock_unit = (stock_catalog.UNIT_ALIASES.get(item.get("unit")) if preserve_history else
+                          stock_catalog.item_unit(product)) or "pcs"
+            if doc.get("receiptModel") == stock_catalog.RAW:
+                if stock_type != stock_catalog.RAW or warehouse != stock_catalog.RAW_WAREHOUSE:
+                    raise ValueError("Поступления принимаются только из каталога сырья на склад сырья.")
+            elif stock_type and not preserve_history:
+                destination = stock_catalog.WAREHOUSES[stock_type]
                 if warehouse != destination:
                     raise ValueError(f"Для «{product.get('name') or sku}» выберите «{destination}».")
-            if stock_type == "raw":
-                if item.get("unit") != "кг":
-                    raise ValueError("Для сырья укажите массу в килограммах.")
-                unit = "кг"
-            else:
-                if item.get("unit") not in {"шт.", "шт", "штук", "упак", "упак."}:
-                    raise ValueError("Для поступления товара укажите количество в штуках или упаковках.")
-                unit = "шт."
+            if stock_catalog.UNIT_ALIASES.get(str(item.get("unit") or "")) != stock_unit:
+                raise ValueError(f"Единица позиции должна совпадать с каталогом: {stock_catalog.LEDGER_UNITS[stock_unit]}.")
+            unit = stock_catalog.LEDGER_UNITS[stock_unit]
             qty = item["qty"]
         lines.append({"sku": sku, "lot": lot, "warehouse": warehouse,
                       "unit": unit, "qty": _decimal(_number(qty, unit))})
@@ -297,9 +370,15 @@ def _validate_event(tx, event: dict, source: dict | None) -> None:
         return  # Only the manufacturing workflow can submit the derived lines.
     if kind in {"opening", "adjustment"}:
         for row in lines:
-            stock_type = (crm.get_record(tx, "skus", row["sku"]) or {}).get("stockType")
-            if stock_type and row["unit"] != ("кг" if stock_type == "raw" else "шт."):
+            product = stock_catalog.catalog_item(tx, row["sku"])
+            stock_unit = stock_catalog.item_unit(product)
+            item_type = stock_catalog.item_type(product)
+            if item_type and stock_unit and row["unit"] != stock_catalog.LEDGER_UNITS[stock_unit]:
                 raise ValueError("Единица складского учёта должна совпадать с типом товара.")
+            if item_type and (row["sku"] not in RAW_SKUS or stock_catalog.warehouse_type(row["warehouse"])):
+                existing = crm.get_record(tx, BALANCES, _hash(_key(row)))
+                if not existing and stock_catalog.warehouse_type(row["warehouse"]) != item_type:
+                    raise ValueError(f"Для этой позиции выберите «{stock_catalog.WAREHOUSES[item_type]}».")
     raw = [row for row in lines if row["sku"] in RAW_SKUS]
     finished = [row for row in lines if row["sku"] not in RAW_SKUS]
     if order_id and kind in {"reserve", "dispatch"}:
@@ -312,12 +391,16 @@ def _validate_event(tx, event: dict, source: dict | None) -> None:
             raise ValueError("Нельзя провести отменённую отгрузку")
         _check_document_lines(finished, _document_quantities(source))
     if kind in {"reserve", "release", "dispatch", "return"} and (raw or any(
-        (crm.get_record(tx, "skus", row["sku"]) or {}).get("stockType") in {"raw", "packaging"}
+        stock_catalog.item_type(stock_catalog.catalog_item(tx, row["sku"])) == stock_catalog.RAW
         or row["unit"] != "шт." for row in finished
     )):
         raise ValueError("Резерв, отгрузка и возврат относятся к готовой продукции")
-    if kind == "receipt_goods" and not source:
-        raise ValueError("Для прихода товара выберите документ поставки.")
+    if kind == "receipt_goods":
+        if not source:
+            raise ValueError("Для прихода товара выберите документ поставки.")
+        if any(stock_catalog.item_type(stock_catalog.catalog_item(tx, row["sku"])) != stock_catalog.RAW
+               for row in lines):
+            raise ValueError("Поступление разрешено только для позиций каталога сырья.")
     if kind in {"receipt_paste", "receipt_powder"}:
         material = "paste" if kind == "receipt_paste" else "powder"
         if finished or any(row["sku"] != material.upper() for row in raw):
@@ -335,7 +418,7 @@ def _validate_event(tx, event: dict, source: dict | None) -> None:
         if (rejected and finished) or (not rejected and not finished):
             raise ValueError("Брак проводится только как расход сырья, успешная партия — с фактическим выпуском")
         if source:
-            if (crm.get_record(tx, "skus", str(source.get("sku") or "")) or {}).get("stockType") == "finished":
+            if stock_catalog.item_type(stock_catalog.catalog_item(tx, str(source.get("sku") or ""))) == stock_catalog.FINISHED:
                 raise ValueError("Для готового товара со складской рецептурой сохраните завершённую партию в производстве.")
             if source.get("status") != "Завершено" or source.get("qcStatus") not in {"Пройден", "Отклонён"}:
                 raise ValueError("Для проведения завершите производственную партию и подтвердите результат контроля")
@@ -398,11 +481,13 @@ def _apply_effect(tx, row: dict, balance: dict | None) -> None:
     if not balance and sku not in RAW_SKUS and not crm.get_record(tx, "skus", sku):
         raise ValueError(f"SKU «{sku}» отсутствует в справочнике товаров")
     rid = _hash(_key(row))
-    crm._write(tx, BALANCES, {
+    saved = crm._write(tx, BALANCES, {
         "id": rid, "sku": sku, "lot": lot, "warehouse": wh, "unit": unit,
         "onHand": _decimal(qty), "reserved": _decimal(reserved),
         "available": _decimal(available), "reservations": reservations,
     }, rid)
+    import stock_migration
+    stock_migration.sync_lot(tx, saved)
 
 
 def _apply_order_effect(tx, row: dict, *, enforce_limit: bool) -> None:

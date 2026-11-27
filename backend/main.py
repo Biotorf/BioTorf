@@ -51,6 +51,9 @@ if store.IS_POSTGRES:
     from pg import check_connection as pg_check
 import logistics
 import inventory
+import manufacturing_api
+import stock_catalog
+import stock_migration
 import department_tasks
 import channels
 import chat_inbox
@@ -180,6 +183,7 @@ def media_path(media_id: str) -> Path | None:
 app = FastAPI(title="BIOTORF Business OS · Comms API", version="0.2.0")
 app.include_router(record_photos.router)
 app.include_router(department_tasks.router)
+app.include_router(manufacturing_api.router)
 
 
 def _ensure_channels_schema():
@@ -1394,15 +1398,18 @@ def logistics_receipt_status(conn, doc):
 def save_logistics_document(tx, body, doc_id, actor, existing=None):
     document = prepare_logistics_document(tx, body, existing)
     if body.kind == "supply":
-        normalized = logistics.normalize_doc(document, doc_id)
         receipts = inventory.supply_receipts(tx, doc_id)
         active = {kind: event for kind, event in receipts.items() if not event.get("reversedBy")}
+        if not active or (existing or {}).get("receiptModel"):
+            inventory.prepare_raw_receipt(tx, document)
+        normalized = logistics.normalize_doc(document, doc_id)
         if active:
             if normalized["status"] != "Принят":
                 raise inventory.InventoryConflict("Сначала сторнируйте приёмку в журнале склада.")
             for kind, posted in active.items():
                 planned = inventory.receipt_lines(
-                    tx, normalized, kind, fallback_warehouse=posted["lines"][0]["warehouse"])
+                    tx, normalized, kind, fallback_warehouse=posted["lines"][0]["warehouse"],
+                    preserve_history=not normalized.get("receiptModel"))
                 if inventory.receipt_quantities(planned) != inventory.receipt_quantities(posted["lines"]):
                     raise inventory.InventoryConflict(
                         "Склад, партии и количество проведённой приёмки меняются после сторно.")
@@ -1472,10 +1479,27 @@ def delete_logistics(doc_id: str):
             raise HTTPException(404, "Документ не найден")
 
 
-@app.get("/api/inventory")
-def inventory_state():
+@app.get("/api/catalog/items")
+def catalog_items(type: str = Query(pattern="^(RAW|FINISHED)$")):
     with closing(store.connect()) as conn:
-        return inventory.get_state(conn)
+        rows = crm.list_records(conn, "skus")
+        if type == stock_catalog.RAW and not any(row["id"] == "PASTE" for row in rows):
+            rows.append(stock_catalog.catalog_item(conn, "PASTE"))
+    return {"items": [{**row, "type": type, "unit": stock_catalog.item_unit(row)}
+                      for row in rows if stock_catalog.item_type(row) == type and not row.get("archived")]}
+
+
+@app.get("/api/inventory")
+def inventory_state(warehouse_type: str | None = Query(None, pattern="^(RAW|FINISHED)$"),
+                    catalog_item_id: str | None = None):
+    with closing(store.connect()) as conn, stock_migration.read_snapshot(conn) as tx:
+        return inventory.get_state(tx, warehouse_type=warehouse_type, catalog_item_id=catalog_item_id)
+
+
+@app.get("/api/inventory/movements")
+def inventory_movements(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=150)):
+    with closing(store.connect()) as conn:
+        return inventory.movement_page(conn, offset, limit)
 
 
 @app.post("/api/inventory", status_code=201)

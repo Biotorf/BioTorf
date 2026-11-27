@@ -115,6 +115,8 @@ def normalize_doc(body: dict, doc_id: str) -> dict:
         "act": body.get("act") or None,                 # {"type","number","date"} — выпущенный акт
         "items": items,
     }
+    if body.get("receiptModel"):
+        doc["receiptModel"] = body["receiptModel"]
     return doc
 
 
