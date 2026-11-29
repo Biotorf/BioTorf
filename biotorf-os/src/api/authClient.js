@@ -12,19 +12,18 @@
 //
 // Если бэкенд работает в DEV_MODE (AUTH_PASSWORD пуст, сотрудников нет),
 // authState.required === false — экран входа не показывается (демо-режим).
-import { reactive } from 'vue';
 import { COMMS_API_URL } from './commsClient';
 
 const TOKEN_KEY = 'biotorf.auth.token';
 const USER_KEY = 'biotorf.auth.user';
 
-export const authState = reactive({
+export const authState = {
   token: localStorage.getItem(TOKEN_KEY) || null,
   user: (() => { try { return JSON.parse(localStorage.getItem(USER_KEY)); } catch { return null; } })(),
   // null = ещё не проверяли; true = сервер требует токен; false = DEV_MODE
   required: null,
   hasUsers: true,
-});
+};
 
 export function authToken() { return authState.token; }
 
@@ -123,10 +122,21 @@ export function logout() {
 // Определяет, требует ли сервер авторизацию, и есть ли уже сотрудники.
 // hasUsers=false + authRequired=true → на экране входа предлагаем
 // «зарегистрировать первого сотрудника — он станет генеральным директором».
-export function applyAuthHealth(info) {
-  authState.hasUsers = Boolean(info.hasUsers);
-  authState.required = info.authRequired;
-  if (!authState.required && !authState.user) {
-    authState.user = { login: 'dev', name: 'Разработчик', role: 'director', roleName: 'Генеральный директор' };
+export async function checkAuthRequired() {
+  try {
+    const resp = await fetch(COMMS_API_URL + '/health', { signal: AbortSignal.timeout(5000) });
+    if (!resp.ok) throw new Error("Не удалось проверить сервер");
+    const info = await resp.json();
+    if (typeof info?.authRequired !== "boolean") throw new Error("Некорректный ответ сервера");
+    authState.hasUsers = !!info.hasUsers;
+    authState.required = !!(info && info.authRequired);
+    if (!authState.required) {
+      authState.user = authState.user || { login: 'dev', name: 'Разработчик', role: 'director', roleName: 'Генеральный директор' };
+    }
+    return authState.required;
+  } catch {
+    authState.required = true;
+    authState.hasUsers = true;
+    return true;
   }
 }
