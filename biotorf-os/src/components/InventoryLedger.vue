@@ -7,15 +7,13 @@ import { inventoryApi, listStockMovements } from '@/api/inventoryClient';
 import { usePermissions } from '@/composables/usePermissions';
 import { crmTitle } from '@/data/crmFields';
 import { useDbStore } from '@/stores/db';
-import { useUiStore } from '@/stores/ui';
 
 const db = useDbStore();
-const ui = useUiStore();
 const { canEdit } = usePermissions();
 const emit = defineEmits(['legacy-mode']);
 const labels = {
   opening: 'Начальный остаток',
-  receipt_goods: 'Приёмка товара',
+  receipt_goods: 'Приёмка сырья',
   receipt_paste: 'Приёмка пасты',
   receipt_powder: 'Приёмка порошка (прежние поставки)',
   production: 'Выпуск и расход сырья',
@@ -43,9 +41,15 @@ const sourceTypes = {
   dispatch: ['shipments', 'logistics'],
   return: ['shipments', 'logistics'],
 };
-const inventoryTypes = computed(() => canEdit('warehouse') ? movementTypes : ui.role === 'production' ? ['production'] : []);
+const inventoryTypes = computed(() => {
+  if (!canEdit('warehouse')) return [];
+  return valuationEnabled.value
+    ? movementTypes.filter((type) => ['opening', 'reserve', 'release', 'return', 'adjustment'].includes(type))
+    : movementTypes;
+});
 const balances = ref([]);
 const totals = ref([]);
+const valuationEnabled = ref(false);
 const logisticsDocuments = ref([]);
 const events = ref([]);
 const query = ref('');
@@ -173,6 +177,7 @@ function setWarehouseBusy(row, busy) {
 function accept(data) {
   balances.value = data.balances;
   totals.value = Array.isArray(data.totals) ? data.totals : [];
+  valuationEnabled.value = Boolean(data.valuationEnabled);
   events.value = data.events;
   nextMovementOffset.value = Number.isInteger(data.nextMovementOffset)
     ? data.nextMovementOffset : (data.events.length === 150 ? data.events.length : null);
@@ -226,7 +231,7 @@ function changeType() {
     ? [line('PASTE', RAW_WAREHOUSE), line('', FINISHED_WAREHOUSE)]
     : [line(receiptSku(draft.type) || '', destination)];
 }
-function showForm(type = canEdit('warehouse') && balances.value.length ? 'receipt_paste' : inventoryTypes.value[0], source = {}, orderId = '') {
+function showForm(type = inventoryTypes.value[0], source = {}, orderId = '') {
   if (!canPost.value || !inventoryTypes.value.includes(type)) return;
   formError.value = '';
   success.value = '';
@@ -346,7 +351,8 @@ function toPayload() {
       || (draft.type !== 'adjustment' && quantity < 0)) {
       throw new Error(`Строка ${index + 1}. Укажите товар, партию, склад и количество (целое для шт., до четырёх знаков после запятой для кг).`);
     }
-    return { sku: row.sku, lot: row.lot.trim(), warehouse: row.warehouse.trim(), unit, qty: amount };
+    return { sku: row.sku, lot: row.lot.trim(), warehouse: row.warehouse.trim(), unit, qty: amount,
+      ...(row.unitCost !== undefined && row.unitCost !== '' ? { unitCost: row.unitCost } : {}) };
   });
   return {
     type: draft.type, reference,
@@ -409,6 +415,7 @@ function effectsText(row) {
   const changes = [];
   if (Number(row.stockChange)) changes.push(`Наличие ${signedNumber.format(Number(row.stockChange))} ${row.unit}`);
   if (Number(row.reservedChange)) changes.push(`Резерв ${signedNumber.format(Number(row.reservedChange))} ${row.unit}`);
+  if (row.valueChange != null) changes.push(`Стоимость ${signedNumber.format(Number(row.valueChange))} сом`);
   return changes.length ? changes.join(' · ') : `${qty(row.qty)} ${row.unit}`;
 }
 
@@ -487,6 +494,10 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
             <label>Количество{{ row.sku ? ', ' + unitFor(row.sku) : '' }}
               <input v-model="row.qty" class="input" inputmode="decimal" required maxlength="24" />
             </label>
+            <label v-if="valuationEnabled && ['opening', 'adjustment', 'return'].includes(form.type) && Number(row.qty.replace(',', '.')) > 0">
+              Себестоимость единицы, сом
+              <input v-model="row.unitCost" type="number" min="0" step="0.0001" class="input" :required="form.type !== 'return'" />
+            </label>
             <button type="button" class="btn slim ghost danger-text" :disabled="form.lines.length === 1 || busyWarehouses.size > 0"
               :aria-label="'Удалить строку ' + (index + 1)" @click="form.lines.splice(index, 1)">✕</button>
           </div>
@@ -509,19 +520,20 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
       </div>
       <div v-if="tab === 'balances'" class="table-wrap">
         <table class="table">
-          <thead><tr><th>Товар</th><th>Ед.</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Партии</th></tr></thead>
+          <thead><tr><th>Товар</th><th>Ед.</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Ср. себестоимость, сом</th><th>Стоимость остатка, сом</th><th>Партии</th></tr></thead>
           <tbody>
             <template v-for="group in visibleGroups" :key="group.key">
               <tr>
                 <td><b>{{ labelSku(group.sku) }}</b><div class="mini">{{ group.sku }}</div></td>
                 <td>{{ group.unit }}</td>
                 <td>{{ qty(group.onHand) }}</td><td>{{ qty(group.reserved) }}</td><td><b>{{ qty(group.available) }}</b></td>
+                <td>{{ qty(group.avgCost) }}</td><td>{{ qty(group.stockValue) }}</td>
                 <td><button type="button" class="btn slim ghost" :aria-expanded="expandedGroups.has(group.key)" @click="toggleLots(group.key)">
                   {{ expandedGroups.has(group.key) ? 'Скрыть партии' : `Показать партии (${group.lots.length})` }}
                 </button></td>
               </tr>
               <tr v-if="expandedGroups.has(group.key)">
-                <td colspan="6" class="lot-details">
+                <td colspan="8" class="lot-details">
                   <table class="table">
                     <thead><tr><th>Партия</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Действия</th></tr></thead>
                     <tbody>
@@ -547,7 +559,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
                 </td>
               </tr>
             </template>
-            <tr v-if="!visibleGroups.length"><td colspan="6" class="empty">{{ query ? 'Товары не найдены.' : 'На этом складе пока нет остатков.' }}</td></tr>
+            <tr v-if="!visibleGroups.length"><td colspan="8" class="empty">{{ query ? 'Товары не найдены.' : 'На этом складе пока нет остатков.' }}</td></tr>
           </tbody>
         </table>
         <details v-if="unsortedLots.length" class="unmapped-lots">

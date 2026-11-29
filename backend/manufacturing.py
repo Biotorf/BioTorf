@@ -14,7 +14,7 @@ POSTING_FIELDS = (
     "sku", "status", "qcStatus", "lot", "actualQty", "pasteUsedKg", "inputLot",
     "recipeVersion", "manualComponents",
 )
-POSTING_METADATA = {"stockEventId", "stockReversed", "consumptionSnapshot"}
+POSTING_METADATA = {"stockEventId", "stockReversed", "consumptionSnapshot", "materialsCost", "unitCost"}
 
 
 def sku(conn, key):
@@ -94,7 +94,9 @@ def normalize_catalog(tx, record, current):
             raise ValueError("Тип и единицу товара со складской историей менять нельзя. Создайте новый артикул.")
 
     compatibility_type = "finished" if kind == "FINISHED" else ("raw" if unit == "kg" else "packaging")
-    record = {**record, "type": kind, "unit": unit, "stockType": compatibility_type}
+    previous = current or {}
+    record = {**record, "type": kind, "unit": unit, "stockType": compatibility_type,
+              "createdAt": previous.get("createdAt") or previous.get("_updatedAt") or crm._now()}
     if "components" not in record or kind != "FINISHED":
         if kind == "RAW" and record.get("components"):
             raise ValueError("Рецептура задаётся для готовой продукции.")
@@ -126,21 +128,14 @@ def _component_plan(tx, batch):
         raise ValueError("Выберите готовую продукцию из каталога.")
     count = _positive(batch.get("actualQty"), "шт.", "количество выпуска")
     recipe = product.get("components") or []
-    manual = batch.get("manualComponents", [])
-    if recipe:
-        if manual:
-            raise ValueError("Для товара с рецептурой состав рассчитывается автоматически.")
-        version = inventory._text(product.get("recipeVersion"), "Версия рецептуры")
-        rows = _component_rows(tx, recipe)
-        mode = "recipe"
-    else:
-        version = None
-        rows = _component_rows(tx, manual, manual=True)
-        mode = "manual"
-    report = {"mode": mode, "recipeVersion": version, "ready": bool(rows), "components": []}
+    if not recipe:
+        raise ValueError("У продукта не задана рецептура.")
+    if batch.get("manualComponents") or batch.get("pasteUsedKg") not in (None, ""):
+        raise ValueError("Расход для нового выпуска рассчитывается по рецептуре.")
+    version = inventory._text(product.get("recipeVersion"), "Версия рецептуры")
+    rows = _component_rows(tx, recipe)
+    report = {"mode": "recipe", "recipeVersion": version, "ready": True, "components": []}
     effects = []
-    if not rows:
-        return report, effects, count
 
     component_keys = {row["sku"] for row in rows}
     mapped = lot_types(tx)
@@ -155,9 +150,7 @@ def _component_plan(tx, batch):
         key = row["sku"]
         component = sku(tx, key)
         unit = _unit_label(component)
-        qty = Decimal(row["qty"]) * (count if mode == "recipe" else 1)
-        if mode == "recipe" and key == "PASTE" and batch.get("pasteUsedKg") not in (None, ""):
-            qty = _positive(batch["pasteUsedKg"], unit, "фактический расход пасты")
+        qty = Decimal(row["qty"]) * count
         if unit == "кг":
             qty = qty.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         needed = _positive(qty, unit, "расход компонента")
@@ -202,8 +195,14 @@ def finish(tx, current, batch, actor):
     product_type = stock_catalog.item_type(product)
     if product_type == "RAW" or (not product and batch.get("status") == "Завершено" and not posted):
         raise ValueError("В производство выберите готовый товар из каталога.")
-    if product_type != "FINISHED" or batch.get("status") != "Завершено" or posted:
+    if batch.get("status") != "Завершено" or posted:
         return batch
+    if product_type != "FINISHED":
+        if current and current.get("status") == "Завершено" and not any(
+            batch.get(key) != current.get(key) for key in POSTING_FIELDS
+        ):
+            return batch
+        raise ValueError("В производство выберите готовый товар из каталога.")
     if current and current.get("stockEventId") and current.get("status") == "Завершено":
         raise ValueError("Выпуск сторнирован. Сначала верните партию в работу.")
     if batch.get("qcStatus") not in {"Пройден", "Отклонён"}:
@@ -211,8 +210,6 @@ def finish(tx, current, batch, actor):
     lot = inventory._text(batch.get("lot"), "Номер готовой партии")
 
     report, consumption, count = _component_plan(tx, batch)
-    if not report["components"]:
-        raise ValueError("Укажите расход сырья вручную или заполните рецептуру товара.")
     if not report["ready"]:
         missing = ", ".join(f"«{item['name']}» — {item['shortage']} {item['unit']}"
                             for item in report["components"] if item["shortage"] != "0")
@@ -237,5 +234,12 @@ def finish(tx, current, batch, actor):
              "consumptionSnapshot": snapshot}
     # Source validation reads the batch from the same transaction.
     crm._write(tx, "production", saved, batch["id"])
-    inventory._post_event(tx, event, actor=actor)
+    posted = inventory._post_event(tx, event, actor=actor)
+    valued = [row for row in posted["lines"] if "valueChange" in row]
+    if valued:
+        saved["materialsCost"] = inventory._decimal(-sum(
+            (Decimal(row["valueChange"]) for row in valued if Decimal(row["stockChange"]) < 0), Decimal(0)
+        ))
+        saved["unitCost"] = next((row["unitCost"] for row in valued if Decimal(row["stockChange"]) > 0), None)
+        crm._write(tx, "production", saved, batch["id"])
     return saved

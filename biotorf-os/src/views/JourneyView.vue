@@ -1,4 +1,5 @@
 <script setup>
+import ConductShipmentButton from '@/components/ConductShipmentButton.vue';
 import { isFinished } from '@/data/stockCatalog';
 import { inventoryLink } from '@/utils/inventoryLink';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
@@ -399,7 +400,7 @@ function skuChanged(line) {
         <section v-if="journey && !editor" class="panel supporting">
           <div v-if="canWork || quote" class="actionbar supporting-actions">
             <a v-if="order && canEdit('warehouse')" class="btn slim ghost" :href="inventoryLink('reserve', 'orders', order.id, order.id)">Резерв на складе</a>
-            <a v-if="shipment && canEdit('warehouse')" class="btn slim ghost" :href="inventoryLink('dispatch', 'shipments', shipment.id, shipment.orderId)">Списать со склада</a>
+            <ConductShipmentButton v-if="shipment && canEdit('warehouse')" collection="shipments" :document-id="shipment.id" :already-posted="Boolean(shipment.stockEventId)" />
             <a v-if="shipment && canEdit('shipments')" class="btn slim ghost" :href="'#/shipments?shipment=' + encodeURIComponent(shipment.id)">Документ и акт</a>
             <button v-if="quote && !order" type="button" class="btn slim ghost" @click="copyQuote">Скопировать КП</button>
             <button v-if="canWork" type="button" class="btn slim ghost" @click="openEditor('qualification')">Данные клиента</button>

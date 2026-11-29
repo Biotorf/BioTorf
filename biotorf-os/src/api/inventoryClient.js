@@ -38,3 +38,17 @@ export async function listStockMovements(offset, limit = 150) {
   if (!response.ok) throw new Error('Не удалось загрузить предыдущие складские движения.');
   return response.json();
 }
+
+export async function conductShipment(collection, id) {
+  const { authHeaders } = await import('./authClient');
+  const path = [collection, id].map(encodeURIComponent).join('/');
+  const response = await fetch(COMMS_API_URL + '/api/inventory/dispatch/' + path, {
+    method: 'POST',
+    headers: authHeaders(),
+    signal: AbortSignal.timeout(15000),
+  });
+  const answer = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(typeof answer?.detail === 'string'
+    ? answer.detail : `Не удалось провести отгрузку (HTTP ${response.status}).`);
+  return answer;
+}

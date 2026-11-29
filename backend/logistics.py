@@ -15,6 +15,7 @@ REST-хранение для раздела «Логистика» фронте�
 import json
 import math
 from datetime import datetime, timezone
+from decimal import Decimal, ROUND_HALF_UP
 
 SCHEMA_LOGISTICS = """
 CREATE TABLE IF NOT EXISTS logistics_docs (
@@ -83,7 +84,7 @@ def normalize_doc(body: dict, doc_id: str) -> dict:
         unit = str(it.get("unit") or "л").strip()
         lot = str(it.get("lot") or "").strip()
         qc_status = it.get("qcStatus") or ""
-        if not math.isfinite(qty) or qty <= 0 or not math.isfinite(price) or price < 0:
+        if not (math.isfinite(qty) and 0 < qty < 10**11 and math.isfinite(price) and 0 <= price < 10**11):
             raise ValueError("У каждой позиции должны быть положительное количество и неотрицательная цена")
         if material in ("powder", "paste"):
             if body.get("kind") != "supply" or not lot or unit not in ("кг", "т"):
@@ -91,8 +92,9 @@ def normalize_doc(body: dict, doc_id: str) -> dict:
             if body.get("status") == "Принят" and qc_status != "Пройден":
                 raise ValueError("Для приёмки сырья подтвердите контроль качества каждой партии")
             name = name or ("Порошок" if material == "powder" else "Паста-концентрат")
+        total = (Decimal(str(qty)) * Decimal(str(price))).quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         items.append({
-            "skuId": sku, "name": name, "qty": qty, "unit": unit, "price": price,
+            "amount": format(total, "f"), "skuId": sku, "name": name, "qty": qty, "unit": unit, "price": price,
             "note": str(it.get("note") or ""), "material": material,
             "lot": lot, "qcStatus": qc_status,
         })

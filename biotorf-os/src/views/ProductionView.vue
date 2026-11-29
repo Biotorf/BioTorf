@@ -3,13 +3,11 @@ import { computed, inject, onMounted, ref } from 'vue';
 import { useDbStore } from '@/stores/db';
 import { usePermissions } from '@/composables/usePermissions';
 import { useFormatters } from '@/composables/useFormatters';
-import { inventoryLink } from '@/utils/inventoryLink';
 import { crmPhotoLink } from '@/utils/crmPhotoLink';
 import { statusOptions } from '@/data/crmFields';
 import CrmDataTable from '@/components/CrmDataTable.vue';
 import CrmRowModal from '@/components/CrmRowModal.vue';
 import StatusPill from '@/components/ui/StatusPill.vue';
-import { isStockFinished } from '@/data/stockCatalog';
 
 const db = useDbStore();
 const trainingActive = inject('trainingActive', ref(false));
@@ -28,10 +26,6 @@ const statusFilter = ref('Все');
 const source = computed(() => db.data.production || []);
 const statuses = computed(() => ['Все', ...statusOptions('production', source.value)]);
 const rows = computed(() => source.value.filter((row) => statusFilter.value === 'Все' || row.status === statusFilter.value));
-function canPost(row) {
-  return !isStockFinished(db.skuById(row.sku)) && canEditCollection('production') && row.status === 'Завершено' && (row.pasteUsedKg > 0 || row.powderUsedKg > 0) &&
-    !!row.inputLot && !!row.lot && ['Пройден', 'Отклонён'].includes(row.qcStatus);
-}
 </script>
 
 <template>
@@ -39,7 +33,7 @@ function canPost(row) {
     <div class="pagehead">
       <div>
         <h1 data-tour="production-view">Производство</h1>
-        <p class="subtitle">Планируйте выпуск по заказам и фиксируйте расход пасты и фактический выпуск.</p>
+        <p class="subtitle">Планируйте выпуск по заказам и проводите выпуск по рецептуре.</p>
       </div>
       <button v-if="canEditCollection('production')" class="btn primary" data-tour="production-create" @click="rowOpen = { record: null }">Новая партия</button>
     </div>
@@ -70,11 +64,11 @@ function canPost(row) {
         <p v-if="row.plannedPasteKg != null"><strong>Паста по рецептуре {{ row.recipeVersion }}</strong> {{ row.plannedPasteKg }} кг</p>
         <p v-if="row.plannedPowderKg != null"><strong>Порошок по рецептуре {{ row.recipeVersion }}</strong> {{ row.plannedPowderKg }} кг</p>
         <p v-if="row.stockEventId" class="mini">{{ row.stockReversed ? 'Выпуск сторнирован' : 'Проведено · см. журнал склада' }}</p>
+        <p v-if="row.materialsCost != null" class="mini">Расход по себестоимости: {{ row.materialsCost }} сом<span v-if="row.unitCost != null"> · {{ row.unitCost }} сом за шт.</span></p>
         <p v-if="row.actualQty != null"><strong>Выпуск</strong> {{ row.actualQty }} {{ row.unit || 'шт.' }} · {{ row.qcStatus || 'Контроль ожидается' }}</p>
         <div class="actionbar">
           <button v-if="canEditCollection('production')" class="btn slim" @click="rowOpen = { record: row }">{{ row.status === 'Завершено' ? 'Открыть партию' : 'Заполнить партию' }}</button>
           <a class="btn slim ghost" :href="crmPhotoLink('production', row.id)">Фото партии</a>
-          <a v-if="canPost(row)" :href="inventoryLink('production', 'production', row.id)">Провести на складе</a>
         </div>
       </article>
     </div>

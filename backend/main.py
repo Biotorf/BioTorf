@@ -53,6 +53,7 @@ import logistics
 import inventory
 import manufacturing_api
 import stock_catalog
+import stock_costing
 import stock_migration
 import department_tasks
 import channels
@@ -1382,9 +1383,11 @@ def new_log_id(kind: str) -> str:
     return prefix + "-" + str(int(time.time() * 1000))[-9:] + os.urandom(2).hex().upper()
 
 
-def logistics_receipt_status(conn, doc):
-    if doc["kind"] != "supply":
-        return doc
+def logistics_stock_status(conn, doc):
+    if doc["kind"] == "dispatch":
+        linked = doc.get("shipmentId")
+        event = inventory.active_dispatch(conn, "shipments" if linked else "logistics", linked or doc["id"])
+        return {**doc, "stockEventId": event["id"] if event else None}
     receipts = inventory.supply_receipts(conn, doc["id"])
     expected = {kind for kind, material in inventory.RECEIPT_TYPES.items()
                 if any(item.get("material", "") == material for item in doc["items"])}
@@ -1413,6 +1416,12 @@ def save_logistics_document(tx, body, doc_id, actor, existing=None):
                 if inventory.receipt_quantities(planned) != inventory.receipt_quantities(posted["lines"]):
                     raise inventory.InventoryConflict(
                         "Склад, партии и количество проведённой приёмки меняются после сторно.")
+                if stock_costing.enabled(tx) and stock_costing.receipt_values(
+                    normalized, inventory.RECEIPT_TYPES[kind], warehouse=posted["lines"][0]["warehouse"]
+                ) != stock_costing.receipt_values(
+                    existing, inventory.RECEIPT_TYPES[kind], warehouse=posted["lines"][0]["warehouse"]
+                ):
+                    raise inventory.InventoryConflict("Цена проведённого поступления меняется после сторно.")
         batches = {}
         if normalized["status"] == "Принят":
             for kind in inventory.RECEIPT_TYPES:
@@ -1424,14 +1433,31 @@ def save_logistics_document(tx, body, doc_id, actor, existing=None):
         saved = logistics.upsert_doc(tx, document, doc_id, commit=False)
         for kind, lines in batches.items():
             inventory.post_supply_receipt(tx, saved, kind, lines, actor=actor)
-        return logistics_receipt_status(tx, saved)
-    return logistics.upsert_doc(tx, document, doc_id, commit=False)
+        return logistics_stock_status(tx, saved)
+    normalized = logistics.normalize_doc(document, doc_id)
+    posted = inventory.active_dispatch(tx, "logistics", doc_id)
+    if normalized.get("shipmentId"):
+        linked = crm.get_record(tx, "shipments", normalized["shipmentId"])
+        posted = inventory.active_dispatch(tx, "shipments", normalized["shipmentId"])
+        if inventory._document_quantities(linked) != inventory._document_quantities(normalized):
+            raise ValueError("Позиции документа должны совпадать со связанной отгрузкой.")
+    previous = logistics.normalize_doc(existing, doc_id) if posted and existing else None
+    if previous and any(normalized.get(key) != previous.get(key) for key in (
+        "items", "date", "party", "farmId", "orderId", "warehouse",
+    )):
+        raise inventory.InventoryConflict("Для изменения проведённой отгрузки сначала сделайте сторно.")
+    if not existing or not posted:
+        inventory.validate_dispatch_items(tx, normalized)
+        if normalized.get("warehouse") and stock_catalog.warehouse_type(normalized["warehouse"]) != stock_catalog.FINISHED:
+            raise ValueError("Выберите склад готовой продукции для отгрузки.")
+    saved = logistics.upsert_doc(tx, document, doc_id, commit=False)
+    return logistics_stock_status(tx, saved)
 
 
 @app.get("/api/logistics")
 def list_logistics(kind: str | None = Query(None, pattern="^(supply|dispatch)$")):
     with closing(store.connect()) as conn:
-        return {"items": [logistics_receipt_status(conn, doc) for doc in logistics.list_docs(conn, kind)]}
+        return {"items": [logistics_stock_status(conn, doc) for doc in logistics.list_docs(conn, kind)]}
 
 
 @app.post("/api/logistics", status_code=201)
@@ -1446,7 +1472,7 @@ def create_logistics(body: LogisticsIn, request: Request):
         with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
             existing = logistics.get_doc(tx, doc_id)
             if existing:
-                return logistics_receipt_status(tx, existing)
+                return logistics_stock_status(tx, existing)
             return save_logistics_document(tx, body, doc_id, request.state.user)
     except inventory.InventoryConflict as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -1473,10 +1499,25 @@ def update_logistics(doc_id: str, body: LogisticsIn, request: Request):
 @app.delete("/api/logistics/{doc_id}", status_code=204)
 def delete_logistics(doc_id: str):
     with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+        if inventory.active_dispatch(tx, "logistics", doc_id):
+            raise HTTPException(409, "Сначала сторнируйте отгрузку в журнале склада.")
         if any(not entry.get("reversedBy") for entry in inventory.supply_receipts(tx, doc_id).values()):
             raise HTTPException(409, "Сначала сторнируйте приёмку в журнале склада.")
         if not logistics.delete_doc(tx, doc_id, commit=False):
             raise HTTPException(404, "Документ не найден")
+
+
+@app.post("/api/inventory/dispatch/{collection}/{doc_id}")
+def conduct_dispatch(collection: str, doc_id: str, request: Request):
+    if not inventory.may_post(request.state.role, "dispatch"):
+        raise HTTPException(403, "Недостаточно прав для проведения отгрузки.")
+    try:
+        with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+            return inventory._clean(inventory.dispatch_event(tx, collection, doc_id, actor=request.state.user))
+    except inventory.InventoryConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get("/api/catalog/items")

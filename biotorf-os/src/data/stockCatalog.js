@@ -15,10 +15,10 @@ export function stockType(product) {
 }
 
 export const isRaw = (product) => stockType(product) === RAW;
-export const isFinished = (product) => stockType(product) === FINISHED;
 export const isStockFinished = (product) => !product?.archived && (
   product?.type === FINISHED || (!product?.type && product?.stockType === 'finished')
 );
+export const isFinished = isStockFinished;
 export const isPackaging = (product) => product?.category
   ? product.category === 'packaging' : product?.stockType === 'packaging';
 export const stockUnit = (product) => ['kg', 'кг'].includes(product?.unit) || (

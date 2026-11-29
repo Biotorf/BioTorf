@@ -70,7 +70,7 @@ function itemDraft(item) {
 }
 
 function emptyItem() {
-  return itemDraft({ skuId: '', name: '', qty: 1, unit: 'шт.', price: 0, note: '' });
+  return itemDraft({ skuId: '', name: '', qty: 1, unit: 'шт.', price: '', note: '' });
 }
 
 function genNumber(kind) {
@@ -79,7 +79,6 @@ function genNumber(kind) {
 
 const SUPPLY_STATUSES = ['Черновик', 'Создан', 'На проверке', 'Принят', 'Отменён'];
 const STATUSES = ['Черновик', 'Создан', 'На проверке', 'Принят', 'Отгружено', 'Доставлено', 'Оплачен', 'Закрыт', 'Отменён'];
-const UNITS = ['л', 'кг', 'шт.', 'упак', 'т', 'м²'];
 
 const isDispatch = computed(() => form.kind === 'dispatch');
 const statuses = computed(() => isDispatch.value ? STATUSES : SUPPLY_STATUSES);
@@ -210,7 +209,7 @@ function onSku(item, id) {
     item.qcStatus = item.material ? 'Ожидается' : '';
     item.unit = sku ? stockUnit(sku) : '';
   }
-  if (sku && !item.price) item.price = Number(sku.price) || 0;
+  if (isDispatch.value && sku && !item.price) item.price = Number(sku.price) || 0;
 }
 
 const docPayload = () => ({
@@ -231,7 +230,7 @@ const docPayload = () => ({
   items: form.items.map((it) => ({
     skuId: it.skuId, name: String(it.name || '').trim(),
     qty: Number(it.qty) || 0, unit: itemUnit(it),
-    price: Number(it.price) || 0, note: (it.note || '').trim(),
+    price: it.price === '' || it.price == null ? null : Number(it.price), note: (it.note || '').trim(),
     material: itemMaterial(it), lot: (it.lot || '').trim(), qcStatus: it.qcStatus || '',
   })),
 });
@@ -244,11 +243,12 @@ function validatePayload(payload) {
   if (receipt && !payload.date) throw new Error('Укажите дату поступления.');
   if (receipt && !payload.party) throw new Error('Укажите поставщика.');
   for (const [index, item] of payload.items.entries()) {
-    if (!Number.isFinite(item.qty) || item.qty <= 0 || !Number.isFinite(item.price) || item.price < 0) {
+    if (!Number.isFinite(item.qty) || item.qty <= 0 || (item.price != null && (!Number.isFinite(item.price) || item.price < 0))) {
       throw new Error('Укажите положительное количество и неотрицательную цену каждой позиции.');
     }
     if (!receipt) continue;
     const number = index + 1;
+    if (payload.status === 'Принят' && item.price == null) throw new Error(`В строке ${number} укажите цену за единицу.`);
     if (!findReceiptProduct(item.skuId)) throw new Error(`В строке ${number} выберите сырьё из каталога.`);
     if (!item.lot) throw new Error(`В строке ${number} укажите партию поставщика.`);
     if (item.unit === 'шт.' && !Number.isInteger(item.qty)) {
@@ -476,12 +476,12 @@ function exportCsv() {
             </td>
             <td>
               <select v-if="isDispatch" v-model="it.unit" :aria-label="label('unit')" class="input slim-in">
-                <option v-if="it.unit && !UNITS.includes(it.unit)" :value="it.unit">{{ it.unit }}</option>
-                <option v-for="u in UNITS" :key="u">{{ u }}</option>
+                <option v-if="it.unit && it.unit !== 'шт.'" :value="it.unit">{{ it.unit }}</option>
+                <option value="шт.">шт.</option>
               </select>
               <span v-else>{{ itemUnit(it) || '—' }}</span>
             </td>
-            <td><input v-model.number="it.price" type="number" min="0" step="1" class="input slim-in num-in"></td>
+            <td><input v-model.number="it.price" :readonly="receiptStockLocked" :aria-label="label('price')" type="number" min="0" step="0.0001" class="input slim-in num-in"></td>
             <td class="mono right"><b>{{ money(lineSum(it)) }}</b></td>
             <td><input v-model="it.note" class="input slim-in" placeholder="партия, срок…"></td>
             <td><button v-if="!receiptStockLocked" class="btn ghost slim danger-text" title="Удалить строку" @click="removeRow(i)">✕</button></td>

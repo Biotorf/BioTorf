@@ -126,7 +126,6 @@ function onChoiceChange(key) {
   if (props.coll === 'skus' && key === 'type') form.value.unit = form.value.type === RAW ? 'kg' : 'pcs';
   if (props.coll === 'skus' && key === 'category' && form.value.category === 'packaging') form.value.unit = 'pcs';
   if (props.coll === 'production' && key === 'sku') {
-    manualComponents.value = [];
     form.value.inputLot = '';
     form.value.pasteUsedKg = '';
   }
@@ -185,7 +184,6 @@ const fields = computed(() => props.requisitesOnly
   : crmFields(props.coll, [props.record || props.initialValues]));
 const form = ref({});
 const components = ref([]);
-const manualComponents = ref([]);
 const productionPreview = ref({ loading: false, result: null, error: '' });
 const componentOptions = computed(() => rawCatalog(db.skus).map((row) => ({
   value: row.id, label: `${row.name || row.id} · ${stockUnit(row)}`,
@@ -201,12 +199,12 @@ const coreFields = {
   production: ['date', 'sku', 'lot', 'qty', 'unit', 'plannedVolumeL', 'plannedPasteKg', 'status',
     'supplyId', 'inputLot', 'pasteUsedKg', 'actualQty', 'qcStatus'],
 };
-const visibleFields = computed(() => fields.value.filter((key) => !['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot'].includes(key) &&
+const visibleFields = computed(() => fields.value.filter((key) => !['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'materialsCost', 'unitCost'].includes(key) &&
   (props.coll !== 'skus' || key !== 'stockType') &&
   (props.coll !== 'skus' || (form.value.type === RAW
     ? ['id', 'name', 'type', 'category', 'unit', 'price', 'notes'].includes(key)
     : !['category', 'unit'].includes(key))) &&
-  (!recipeProduction.value || (!['supplyId', 'powderUsedKg'].includes(key) &&
+  (!recipeProduction.value || (!['supplyId', 'powderUsedKg', 'pasteUsedKg'].includes(key) &&
     (recipeIncludesPaste.value || !['inputLot', 'pasteUsedKg'].includes(key)))) &&
   (!props.requisitesOnly || key !== 'id') &&
   (!coreFields[props.coll] || showExtraFields.value || coreFields[props.coll].includes(key) ||
@@ -266,7 +264,6 @@ function initForm() {
     if (f.type === RAW) f.category = isPackaging(product) ? 'packaging' : 'material';
   }
   components.value = (props.record?.components || []).map((row) => ({ ...row }));
-  manualComponents.value = (props.record?.manualComponents || []).map((row) => ({ ...row }));
   const items = (props.record || props.initialValues).items;
   lineItems.value = Array.isArray(items) ? items.filter(Boolean).map((item) => ({
     ...item, sku: item.sku || item.skuId || '', packs: item.packs ?? item.qty ?? 1,
@@ -320,10 +317,7 @@ async function save() {
       if (!Number.isSafeInteger(Number(form.value.actualQty)) || Number(form.value.actualQty) <= 0) {
         throw new Error('Укажите фактический выпуск целым количеством штук.');
       }
-      if (!hasRecipe.value && (!manualComponents.value.length || manualComponents.value.some((row) =>
-        !row.sku || !(Number(String(row.qty).replace(',', '.')) > 0)))) {
-        throw new Error('Укажите расход по каждой строке сырья.');
-      }
+      if (!hasRecipe.value) throw new Error('У продукта не задана рецептура.');
       if (productionPreview.value.result?.ready === false) {
         throw new Error('Сырья недостаточно для проведения. Проверьте потребность и остатки.');
       }
@@ -356,7 +350,7 @@ async function save() {
       )) throw new Error('Для расчёта сырья укажите версию рецептуры, норму пасты больше нуля и потери от 0 до 100% (исключительно).');
     }
     for (const k of fields.value) {
-      if (['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot'].includes(k) || (props.coll === 'skus' && k === 'stockType') || (k === 'stage' && props.coll === 'deals' && props.record?.journeyId)) continue;
+      if (['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'materialsCost', 'unitCost'].includes(k) || (props.coll === 'production' && ['consumptionSnapshot', 'materialsCost', 'unitCost'].includes(k)) || (props.coll === 'skus' && k === 'stockType') || (k === 'stage' && props.coll === 'deals' && props.record?.journeyId)) continue;
       let v = form.value[k];
       if (k !== 'id' && (isEdit.value ? v === initial[k] : v === '')) continue;
       if (referenceTable(k) && v && !referenceRows(k).some((row) => String(row.id) === v)) {
@@ -390,10 +384,9 @@ async function save() {
       if (form.value.type === RAW) rec.category = form.value.category;
       else rec.components = components.value;
     }
-    if (recipeProduction.value && !postedProduction.value) {
-      rec.manualComponents = hasRecipe.value ? [] : manualComponents.value
-        .filter((row) => row.sku && Number(String(row.qty).replace(',', '.')) > 0)
-        .map((row) => ({ sku: row.sku, qty: String(row.qty).trim().replace(',', '.') }));
+    if (recipeProduction.value && !postedProduction.value && form.value.status === 'Завершено') {
+      if (props.record?.manualComponents?.length) rec.manualComponents = [];
+      if (props.record?.pasteUsedKg) rec.pasteUsedKg = '';
     }
     if (props.record?._updatedAt) rec._expectedRev = props.record._updatedAt;
     if (!isEdit.value && !rec.id?.trim()) rec.id = db.uid(props.coll);
@@ -473,9 +466,9 @@ async function removeRecord() {
           <input v-else :id="fieldId(k)" v-model="form[k]" :readonly="(k === 'id' && isEdit) || (coll === 'production' && ['plannedPasteKg', 'plannedPowderKg'].includes(k))" :placeholder="k === 'id' && !isEdit ? 'Можно оставить пустым' : undefined" :inputmode="NUM_FIELDS.has(k) ? 'decimal' : undefined" />
         </div>
         <ProductionRequirements v-if="recipeProduction && !postedProduction" :key="form.sku"
-          v-model="manualComponents" v-model:state="productionPreview" class="items wide" :sku="form.sku"
-          :quantity="form.actualQty || form.qty" :options="componentOptions" :has-recipe="hasRecipe"
-          :paste-used-kg="recipeIncludesPaste ? form.pasteUsedKg : ''" :input-lot="recipeIncludesPaste ? form.inputLot : ''" :disabled="busy" />
+          v-model:state="productionPreview" class="items wide" :sku="form.sku"
+          :quantity="form.actualQty || form.qty" :has-recipe="hasRecipe"
+          :input-lot="recipeIncludesPaste ? form.inputLot : ''" :disabled="busy" />
         <div v-if="extraFieldsCount" class="wide">
           <button type="button" class="btn slim ghost" :disabled="addingBusy || !!linkedDraft" :aria-expanded="showExtraFields" @click="showExtraFields = !showExtraFields">
             {{ showExtraFields ? 'Скрыть дополнительные поля' : 'Дополнительные поля' }}
@@ -488,7 +481,7 @@ async function removeRecord() {
       <div class="foot">
         <button v-if="isEdit && !requisitesOnly" type="button" class="btn slim danger-text remove" :disabled="busy || addingBusy || !!linkedDraft" @click="removeRecord">🗑 Удалить запись</button>
         <button type="button" class="btn ghost slim" :disabled="busy || addingBusy || !!linkedDraft" @click="emit('close')">Отмена</button>
-        <button type="button" class="btn primary slim" :disabled="busy || addingBusy || !!linkedDraft" @click="save">{{ busy ? 'Сохранение…' : 'Сохранить' }}</button>
+        <button type="button" class="btn primary slim" :disabled="busy || addingBusy || !!linkedDraft" @click="save">{{ busy ? 'Сохранение…' : recipeProduction && !postedProduction && form.status === 'Завершено' ? 'Произвести' : 'Сохранить' }}</button>
       </div>
     </section>
   </div>

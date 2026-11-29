@@ -1,0 +1,115 @@
+import sqlite3
+import unittest
+
+import crm
+import inventory
+import logistics
+import main
+import stock_catalog as catalog
+import stock_cost_migration as migration
+import stock_migration as typed
+
+
+class ValuationTest(unittest.TestCase):
+    def setUp(self):
+        self.conn = sqlite3.connect(":memory:")
+        self.addCleanup(self.conn.close)
+        self.conn.execute("PRAGMA foreign_keys=ON")
+        self.conn.executescript(crm.SCHEMA_CRM + logistics.SCHEMA_LOGISTICS)
+        crm.upsert(self.conn, "skus", {"id": "Bottle", "type": "RAW", "unit": "pcs", "name": "Бутылка"})
+        crm.upsert(self.conn, "skus", {"id": "Home", "type": "FINISHED", "unit": "pcs", "name": "Home",
+                                     "recipeVersion": "v1", "components": [
+                                         {"sku": "PASTE", "qty": "0.5"}, {"sku": "Bottle", "qty": "1"}]})
+
+
+    def receipt(self, rid, items):
+        body = main.LogisticsIn(kind="supply", number=rid, status="Принят", party="Поставщик",
+                                date="2026-11-29", warehouse=catalog.RAW_WAREHOUSE, items=items)
+        with crm.write_transaction(self.conn) as tx:
+            return main.save_logistics_document(tx, body, rid, "test", logistics.get_doc(tx, rid))
+
+    def paste(self, lot, price, qty=10):
+        return {"skuId": "PASTE", "lot": lot, "price": price, "qty": qty, "unit": "кг", "qcStatus": "Пройден"}
+
+    def totals(self):
+        return {row["catalogItemId"]: (row["onHand"], row["stockValue"], row["avgCost"])
+                for row in inventory.get_state(self.conn)["totals"]}
+
+    def finish(self):
+        return crm.upsert(self.conn, "production", {"id": "Batch", "sku": "Home", "lot": "H-1",
+                                                  "actualQty": 4, "status": "Завершено", "qcStatus": "Пройден"})
+
+    def reverse(self, key, event):
+        return inventory.post_event(self.conn, {"id": key, "type": "reversal", "reverseOf": event,
+                                               "reference": "Тест"}, actor="test", role="warehouse")
+
+    def test_receipt_production_shipment_and_reversals(self):
+        self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
+        self.assertTrue(migration.migrate(self.conn, {}, apply=True)["ready"])
+        self.receipt("P-1", [self.paste("A", 100)])
+        self.receipt("P-2", [self.paste("B", 120)])
+        self.assertEqual(self.totals()["PASTE"], ("20", "2200", "110"))
+        with self.assertRaisesRegex(ValueError, "не хватает"):
+            self.finish()
+        self.assertEqual(self.totals()["PASTE"], ("20", "2200", "110"))
+        self.receipt("P-3", [{"skuId": "Bottle", "lot": "C", "price": 5, "qty": 10, "unit": "шт."}])
+        batch = self.finish()
+        self.assertEqual(batch["materialsCost"], "240")
+        self.assertEqual(self.totals()["Home"], ("4", "240", "60"))
+        self.assertEqual(self.totals()["PASTE"], ("18", "1980", "110"))
+        self.assertEqual(self.totals()["Bottle"], ("6", "30", "5"))
+        for doc_id, sku, qty in [("Bad", "Bottle", 1), ("TooMuch", "Home", 5), ("S-1", "Home", 2)]:
+            logistics.upsert_doc(self.conn, {"number": doc_id, "kind": "dispatch", "party": "Клиент",
+                                            "status": "Создан", "items": [{"skuId": sku, "qty": qty,
+                                            "price": 90, "unit": "шт."}]}, doc_id)
+        for doc_id in ("Bad", "TooMuch"):
+            with self.assertRaises(ValueError), crm.write_transaction(self.conn) as tx:
+                inventory.dispatch_event(tx, "logistics", doc_id, actor="test")
+        self.assertEqual(self.totals()["Home"], ("4", "240", "60"))
+        with crm.write_transaction(self.conn) as tx:
+            event = inventory.dispatch_event(tx, "logistics", "S-1", actor="test")
+            self.assertEqual(inventory.dispatch_event(tx, "logistics", "S-1", actor="test")["id"], event["id"])
+        self.assertEqual(self.totals()["Home"], ("2", "120", "60"))
+        self.assertEqual(event["lines"][0]["valueChange"], "-120")
+        with self.assertRaisesRegex(ValueError, "более поздние|Недостаточно"):
+            self.reverse("EARLY", batch["stockEventId"])
+        self.reverse("RS", event["id"])
+        self.reverse("RB", batch["stockEventId"])
+        self.assertEqual(self.totals()["PASTE"], ("20", "2200", "110"))
+        self.assertEqual(self.totals()["Home"], ("0", "0", "0"))
+
+    def test_linked_shipment_consumes_all_own_reservations_before_free_stock(self):
+        self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
+        self.assertTrue(migration.migrate(self.conn, {}, apply=True)["ready"])
+        rows = [{"sku": "Home", "warehouse": catalog.FINISHED_WAREHOUSE, "unit": "шт.",
+                 "lot": lot, "qty": 5, "unitCost": 42} for lot in ("A", "B")]
+        inventory.post_event(self.conn, {"id": "opening-home", "type": "opening",
+                                         "reference": "Тест", "lines": rows}, actor="test", role="warehouse")
+        crm.upsert(self.conn, "orders", {"id": "ORDER", "items": [{"sku": "Home", "packs": 4}]})
+        crm.upsert(self.conn, "shipments", {"id": "CRM-SHIP", "date": "2026-11-29", "farmId": "CLIENT",
+                                           "orderId": "ORDER", "items": [{"sku": "Home", "packs": 4}]})
+        logistics.upsert_doc(self.conn, {"number": "LINK", "kind": "dispatch", "shipmentId": "CRM-SHIP",
+                                         "items": [{"skuId": "Home", "qty": 4, "unit": "шт."}]}, "LINK")
+        inventory.post_event(self.conn, {"id": "reserve-home", "type": "reserve", "orderId": "ORDER",
+                                         "lines": [{**row, "qty": 2} for row in rows]}, actor="test", role="warehouse")
+        with crm.write_transaction(self.conn) as tx:
+            event = inventory.dispatch_event(tx, "logistics", "LINK", actor="test")
+            self.assertEqual(inventory.dispatch_event(tx, "shipments", "CRM-SHIP", actor="test")["id"], event["id"])
+        self.assertEqual([line["reservedChange"] for line in event["lines"]], ["-2", "-2"])
+        self.assertEqual(self.totals()["Home"], ("6", "252", "42"))
+        self.assertEqual(crm.get_record(self.conn, "shipments", "CRM-SHIP")["stockEventId"], event["id"])
+        self.reverse("undo-ship", event["id"])
+        self.assertNotIn("stockEventId", crm.get_record(self.conn, "shipments", "CRM-SHIP"))
+        self.assertEqual(self.totals()["Home"], ("10", "420", "42"))
+
+    def test_opening_values_require_confirmed_prices_and_are_idempotent(self):
+        self.receipt("P-1", [self.paste("A", 100, 5)])
+        self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
+        with self.assertRaisesRegex(ValueError, "начальной себестоимости"):
+            self.receipt("P-2", [self.paste("B", 100)])
+        report = migration.migrate(self.conn, {})
+        self.assertFalse(report["ready"])
+        self.assertEqual(report["issues"][0]["key"], "RAW:PASTE")
+        self.assertTrue(migration.migrate(self.conn, {"RAW:PASTE": "9.5"}, apply=True)["applied"])
+        self.assertTrue(migration.migrate(self.conn, {}, apply=True)["alreadyApplied"])
+        self.assertEqual(self.totals()["PASTE"], ("5", "47.5", "9.5"))

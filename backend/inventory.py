@@ -125,6 +125,9 @@ def get_state(conn, event: dict | None = None, *, warehouse_type=None, catalog_i
     data["totals"] = [total for total in totals if
                       (not warehouse_type or total["warehouseType"] == warehouse_type) and
                       (not catalog_item_id or total["catalogItemId"] == catalog_item_id)]
+    import stock_costing
+    stock_costing.decorate_totals(conn, data["totals"])
+    data["valuationEnabled"] = stock_costing.enabled(conn)
     if event:
         data["event"] = _clean(event)
     return data
@@ -181,7 +184,7 @@ def _normalize(raw: dict) -> dict:
         return {**event, "lines": []}
     if reverse_of or not raw_lines:
         raise ValueError("Добавьте хотя бы одну складскую строку")
-    parsed = {}
+    parsed, prices = {}, {}
     for line in raw_lines:
         if not isinstance(line, dict):
             raise ValueError("Проверьте формат складской строки")
@@ -196,11 +199,20 @@ def _normalize(raw: dict) -> dict:
         if not qty or (kind not in {"adjustment", "production_recipe"} and qty < 0):
             raise ValueError("Укажите положительное количество по каждой строке")
         key = (sku, lot, wh, unit)
+        if kind in {"opening", "adjustment", "return"} and line.get("unitCost") is not None:
+            from stock_costing import price
+            cost = _decimal(price(line["unitCost"]))
+            if key in prices and prices[key] != cost:
+                raise ValueError("Одна партия не может иметь две цены в одной корректировке.")
+            prices[key] = cost
         parsed[key] = parsed.get(key, Decimal(0)) + qty
     lines = [
         {"sku": sku, "lot": lot, "warehouse": wh, "unit": unit, "qty": _decimal(_number(qty, unit))}
         for (sku, lot, wh, unit), qty in sorted(parsed.items()) if qty
     ]
+    for row in lines:
+        if _key(row) in prices:
+            row["unitCost"] = prices[_key(row)]
     if not lines:
         raise ValueError("Операция не меняет остаток ни по одной партии")
     if raw.get("clearBalance") is True:
@@ -243,7 +255,7 @@ def _document_quantities(doc: dict | None) -> dict:
         if not isinstance(item, dict) or not (sku := item.get("sku") or item.get("skuId")) or not isinstance(sku, str):
             continue
         packs = item.get("packs")
-        if packs is None and item.get("unit") in (None, "", "шт.", "шт", "штук"):
+        if packs is None and (not item.get("unit") or stock_catalog.UNIT_ALIASES.get(item["unit"]) == "pcs"):
             packs = item.get("qty")
         previous = limits.get(sku, Decimal(0))
         try:
@@ -251,6 +263,84 @@ def _document_quantities(doc: dict | None) -> dict:
         except ValueError:
             limits[sku] = None
     return limits
+
+
+def _quantities_by_sku(lines):
+    quantities = {}
+    for row in lines:
+        sku = row["sku"]
+        quantities[sku] = quantities.get(sku, Decimal(0)) + Decimal(row["qty"])
+    return quantities
+
+
+def dispatch_event(tx, collection, doc_id, *, actor):
+    """Post exactly one complete shipment, allocating physical finished lots."""
+    import stock_migration
+
+    if collection not in {"logistics", "shipments"}:
+        raise ValueError("Выберите документ отгрузки.")
+    doc = logistics.get_doc(tx, doc_id) if collection == "logistics" else crm.get_record(tx, collection, doc_id)
+    if not doc or (collection == "logistics" and doc["kind"] != "dispatch"):
+        raise ValueError("Документ отгрузки не найден.")
+    if collection == "logistics" and doc.get("shipmentId"):
+        return dispatch_event(tx, "shipments", doc["shipmentId"], actor=actor)
+    previous = active_dispatch(tx, collection, doc_id)
+    if previous:
+        return previous
+    if doc.get("status") in CANCELLED | {"Черновик"}:
+        raise ValueError("Подготовьте документ отгрузки перед проведением.")
+    if not doc.get("date") or not (doc.get("farmId") or doc.get("party")):
+        raise ValueError("Укажите дату и клиента в документе отгрузки.")
+    required = validate_dispatch_items(tx, doc)
+    order = doc.get("orderId")
+    mapped = stock_migration.lot_types(tx)
+    balances = [row for row in crm.list_records(tx, BALANCES)
+                if row["unit"] == "шт." and stock_migration.lot_type(tx, row, mapped=mapped) == stock_catalog.FINISHED]
+    balances.sort(key=lambda row: (row["lot"], row["id"]))
+    lines = []
+    for sku, qty in sorted(required.items()):
+        candidates = [row for row in balances if row["sku"] == sku]
+        for field in ("reserved", "available"):
+            for row in candidates:
+                if not qty:
+                    break
+                available = row["reservations"].get(order, "0") if field == "reserved" else row["available"]
+                take = min(qty, Decimal(available))
+                if take:
+                    lines.append({**row, "qty": _decimal(take)})
+                    qty -= take
+        if qty:
+            product = stock_catalog.catalog_item(tx, sku)
+            raise InventoryConflict(f"На складе ГП не хватает «{product.get('name', sku)}»: {_decimal(qty)} шт.")
+    event = _normalize({"id": str(uuid4()), "type": "dispatch", "lines": lines,
+                        "source": {"collection": collection, "id": doc_id}})
+    return _post_event(tx, event, actor=actor)
+
+
+def validate_dispatch_items(tx, doc):
+    rows = doc.get("items") or []
+    if not rows:
+        raise ValueError("Добавьте позиции отгрузки из каталога готовой продукции.")
+    required = {}
+    for row in rows:
+        sku = (row.get("sku") or row.get("skuId")) if isinstance(row, dict) else None
+        product = stock_catalog.catalog_item(tx, sku) if isinstance(sku, str) else None
+        if stock_catalog.item_type(product) != stock_catalog.FINISHED or product.get("archived"):
+            raise ValueError("Для отгрузки выберите готовый товар из каталога.")
+        if row.get("unit") and stock_catalog.UNIT_ALIASES.get(row["unit"]) != "pcs":
+            raise ValueError("Количество готовой продукции в отгрузке указывается в штуках.")
+        qty = _number(row.get("packs", row.get("qty")), "шт.")
+        if qty <= 0:
+            raise ValueError("Укажите положительное целое количество готовой продукции.")
+        required[sku] = required.get(sku, Decimal(0)) + qty
+    return required
+
+
+def active_dispatch(tx, collection, doc_id):
+    key = _hash(["dispatch", collection, doc_id])
+    index = crm.get_record(tx, SOURCE_POSTINGS, key)
+    event = index and crm.get_record(tx, EVENTS, index["eventId"])
+    return event if event and not event.get("reversedBy") else None
 
 
 def _check_document_lines(lines: list[dict], limits: dict) -> None:
@@ -290,6 +380,9 @@ def prepare_raw_receipt(tx, document):
         stock_unit = stock_catalog.item_unit(item)
         if stock_catalog.item_type(item) != stock_catalog.RAW or item.get("archived") or not stock_unit:
             raise ValueError("В поступлении выбирайте позиции из каталога сырья.")
+        if document.get("status") == "Принят":
+            from stock_costing import price
+            price(row.get("price"))
         unit = stock_catalog.UNIT_ALIASES.get(str(row.get("unit") or "").strip())
         if unit != stock_unit:
             raise ValueError(f"Для «{item.get('name') or sku}» выберите единицу «{stock_catalog.LEDGER_UNITS[stock_unit]}».")
@@ -365,6 +458,9 @@ def receipt_quantities(lines):
 
 
 def _validate_event(tx, event: dict, source: dict | None) -> None:
+    import stock_costing
+    import stock_migration
+
     kind, lines, order_id = event["type"], event["lines"], event["orderId"]
     if kind == "production_recipe":
         return  # Only the manufacturing workflow can submit the derived lines.
@@ -390,11 +486,30 @@ def _validate_event(tx, event: dict, source: dict | None) -> None:
         if source.get("status") in CANCELLED:
             raise ValueError("Нельзя провести отменённую отгрузку")
         _check_document_lines(finished, _document_quantities(source))
+    if kind in {"reserve", "release", "dispatch", "return"} and stock_costing.enabled(tx):
+        if kind == "dispatch" and not source:
+            raise ValueError("Выберите документ отгрузки.")
+        mapped = stock_migration.lot_types(tx)
+        for row in lines:
+            item = stock_catalog.catalog_item(tx, row["sku"])
+            dimension = stock_migration.lot_type(tx, {**row, "id": _hash(_key(row))}, mapped=mapped)
+            if stock_catalog.item_type(item) != stock_catalog.FINISHED or dimension != stock_catalog.FINISHED:
+                raise ValueError("Операция доступна только для готовой продукции со склада ГП.")
+        if kind == "dispatch":
+            required = validate_dispatch_items(tx, source)
+            if _quantities_by_sku(lines) != required:
+                raise ValueError("Складская отгрузка должна совпадать с позициями и количеством документа.")
+    if kind == "production" and stock_costing.enabled(tx):
+        raise ValueError("Проведите выпуск из производственного документа с рецептурой.")
     if kind in {"reserve", "release", "dispatch", "return"} and (raw or any(
         stock_catalog.item_type(stock_catalog.catalog_item(tx, row["sku"])) == stock_catalog.RAW
         or row["unit"] != "шт." for row in finished
     )):
         raise ValueError("Резерв, отгрузка и возврат относятся к готовой продукции")
+    if kind in RECEIPT_TYPES and stock_costing.enabled(tx) and (
+        not source or source.get("receiptModel") != stock_catalog.RAW
+    ):
+        raise ValueError("Проведите поступление сырья из карточки поставки с ценой каждой позиции.")
     if kind == "receipt_goods":
         if not source:
             raise ValueError("Для прихода товара выберите документ поставки.")
@@ -531,6 +646,11 @@ def post_supply_receipt(tx, doc, kind, lines, *, actor):
 
 
 def _post_event(tx, event, *, actor):
+    import stock_migration
+    import stock_costing
+
+    if stock_migration._marker(tx) and not stock_costing.enabled(tx):
+        raise ValueError("Завершите перенос начальной себестоимости перед проведением операций.")
     req_hash = _hash(event)
     posted = crm.get_record(tx, EVENTS, event["id"])
     if posted:
@@ -582,11 +702,21 @@ def _post_event(tx, event, *, actor):
         _apply_order_effect(tx, effect, enforce_limit=event["type"] in {"reserve", "dispatch"})
         effects.append(effect)
 
+    stock_costing.apply(tx, event, effects, source=None if original else record, original=original)
     event.update({"lines": effects, "createdAt": crm._now(), "createdBy": actor, "requestHash": req_hash})
     event = crm._write(tx, EVENTS, event, event["id"])
+    if event["type"] == "dispatch" and event.get("source") and event["source"]["collection"] == "shipments":
+        shipment_id = event["source"]["id"]
+        crm._write(tx, "shipments", crm._record_data({**record, "stockEventId": event["id"]}, shipment_id), shipment_id)
     if original:
         original["reversedBy"] = event["id"]
         crm._write(tx, EVENTS, {k: v for k, v in original.items() if k != "_updatedAt"}, original["id"])
+        if original["type"] == "dispatch" and (original.get("source") or {}).get("collection") == "shipments":
+            shipment_id = original["source"]["id"]
+            shipment = crm.get_record(tx, "shipments", shipment_id)
+            if shipment and shipment.get("stockEventId") == original["id"]:
+                shipment.pop("stockEventId")
+                crm._write(tx, "shipments", crm._record_data(shipment, shipment_id), shipment_id)
         if original["type"] == "production_recipe":
             batch_id = original["source"]["id"]
             batch = crm.get_record(tx, "production", batch_id)

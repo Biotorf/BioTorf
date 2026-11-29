@@ -1,5 +1,5 @@
 <script setup>
-import { inventoryLink } from '@/utils/inventoryLink';
+import ConductShipmentButton from '@/components/ConductShipmentButton.vue';
 import { usePermissions } from '@/composables/usePermissions';
 import StatusPill from '@/components/ui/StatusPill.vue';
 import CrmDataTable from '@/components/CrmDataTable.vue';
@@ -235,7 +235,7 @@ function canPostDispatch(doc) {
         <div class="actionbar">
           <button class="btn slim" @click="openEditor(doc)">Открыть документ</button>
           <span v-if="doc.kind === 'supply' && doc.status === 'Принят' && doc.receiptStatus" class="mini">{{ receiptLabels[doc.receiptStatus] }}</span>
-          <a v-if="canPostDispatch(doc)" :href="inventoryLink('dispatch', 'logistics', doc.id, doc.orderId)">Со склада</a>
+          <ConductShipmentButton v-if="canPostDispatch(doc)" collection="logistics" :document-id="doc.id" :already-posted="Boolean(doc.stockEventId)" />
         </div>
       </article>
     </div>
@@ -246,7 +246,7 @@ function canPostDispatch(doc) {
         <template #actions="{ row: doc }">
           <button class="btn slim ghost" @click="openEditor(doc)">Открыть</button>
           <span v-if="doc.kind === 'supply' && doc.status === 'Принят' && doc.receiptStatus" class="mini">{{ receiptLabels[doc.receiptStatus] }}</span>
-          <a v-if="canPostDispatch(doc)" :href="inventoryLink('dispatch', 'logistics', doc.id, doc.orderId)">Со склада</a>
+          <ConductShipmentButton v-if="canPostDispatch(doc)" collection="logistics" :document-id="doc.id" :already-posted="Boolean(doc.stockEventId)" />
           <button v-if="canEdit('shipments')" class="btn slim ghost danger-text" @click="removeDoc(doc)">Удалить</button>
         </template>
       </CrmDataTable>
@@ -262,7 +262,7 @@ function canPostDispatch(doc) {
           <button v-if="canEditCollection('shipments')" class="btn slim ghost" @click="editShipment(s)">Изменить</button>
           <button v-if="canEdit('shipments') && s.orderId" class="btn slim ghost" :disabled="syncing"
             @click="openShipmentDocument(s)">Документ и акт</button>
-          <a v-if="canEdit('warehouse') && s.orderId" :href="inventoryLink('dispatch', 'shipments', s.id, s.orderId)">Со склада</a>
+          <ConductShipmentButton v-if="canEdit('warehouse')" collection="shipments" :document-id="s.id" :already-posted="Boolean(s.stockEventId)" />
           <button v-if="s.journeyId" class="btn slim ghost" @click="ui.openJourney(s.journeyId)">Процесс</button>
         </template>
       </CrmDataTable>

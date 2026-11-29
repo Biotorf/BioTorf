@@ -81,23 +81,17 @@ class ManufacturingTest(unittest.TestCase):
         self.assertEqual(self.finish("B-001", "AGRO", "3")["stockEventId"], document["stockEventId"])
         self.assertEqual(self.get_stock(), expected)
 
-    def test_manual_fallback_uses_total_quantities_and_checks_type(self):
+    def test_no_recipe_rejects_preview_post_and_manual_fallback(self):
         self.add_item("HOME", "FINISHED", "pcs")
         self.opening("BOTTLE", "10", "шт.")
-        report = manufacturing.preview(self.conn, {"sku": "HOME", "actualQty": "4"})
-        self.assertEqual(report, {"mode": "manual", "recipeVersion": None, "ready": False, "components": []})
-        with self.assertRaisesRegex(ValueError, "сырья вручную"):
-            self.finish("B-002", "HOME", "4")
-        with self.assertRaisesRegex(ValueError, "каталога сырья"):
-            self.finish("B-002", "HOME", "4", manualComponents=[{"sku": "HOME", "qty": "1"}])
-        contents = [{"sku": "BOTTLE", "qty": "4"}]
-        document = self.finish("B-002", "HOME", "4", manualComponents=contents)
-        self.assertEqual(document["consumptionSnapshot"]["mode"], "manual")
-        self.assertEqual(document["consumptionSnapshot"]["components"][0]["qty"], "4")
-        self.assertEqual(self.get_stock()[("BOTTLE", stock_catalog.RAW_WAREHOUSE, "lot-BOTTLE")], "6")
-        with self.assertRaisesRegex(ValueError, "сторно"):
-            crm.upsert(self.conn, "production", {"manualComponents": [{"sku": "BOTTLE", "qty": "5"}]},
-                       "B-002", merge=True)
+        for fn in (lambda: manufacturing.preview(self.conn, {"sku": "HOME", "actualQty": "4"}),
+                   lambda: self.finish("B-002", "HOME", "4"),
+                   lambda: self.finish("B-002", "HOME", "4",
+                                       manualComponents=[{"sku": "BOTTLE", "qty": "4"}])):
+            with self.assertRaisesRegex(ValueError, "не задана рецептура"):
+                fn()
+        self.assertEqual(self.get_stock()[("BOTTLE", stock_catalog.RAW_WAREHOUSE, "lot-BOTTLE")], "10")
+        self.assertIsNone(crm.get_record(self.conn, "production", "B-002"))
 
     def test_concurrent_batches_recheck_stock_after_preview(self):
         self.add_item("HOME", "FINISHED", "pcs", recipeVersion="v1",
@@ -145,6 +139,8 @@ class ManufacturingTest(unittest.TestCase):
 
         report = stock_migration.migrate(self.conn, {"lots": {identity: "RAW"}}, apply=True)
         self.assertTrue(report["ready"], report["issues"])
+        import stock_cost_migration
+        self.assertTrue(stock_cost_migration.migrate(self.conn, {"RAW:BOTTLE": "2"}, apply=True)["ready"])
         result = self.finish("B-005", "HOME", "1")
         usage = result["consumptionSnapshot"]["components"][0]
         self.assertEqual(usage["warehouse"], legacy["warehouse"])
