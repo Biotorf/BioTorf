@@ -1,7 +1,7 @@
 <script setup>
 // Модалка «Профиль сотрудника»: данные заполняет сам сотрудник.
 import { ref, onMounted } from 'vue';
-import { getMyProfile, saveMyProfile, changeMyPassword } from '@/api/authClient';
+import { authState, getMyProfile, saveMyProfile, changeMyPassword } from '@/api/authClient';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
@@ -31,10 +31,9 @@ async function save() {
   try {
     const res = await saveMyProfile(p.value);
     // обновляем имя в сессии, чтобы мини-профиль показал актуальные данные
-    if (res && res.name) {
-      const u = ui.user || {};
-      localStorage.setItem('biotorf.auth.user', JSON.stringify({ ...u, name: res.name }));
-      ui.applySession({ ...u, name: res.name });
+    if (res?.name && authState.user) {
+      authState.user.name = res.name;
+      ui.applySession(authState.user);
     }
     saved.value = true;
   } catch (e) { error.value = e.message || 'Сервер недоступен'; }

@@ -877,9 +877,9 @@ export const useDbStore = defineStore('db', {
     retryCrmSync() {
       return hasCrmChanges(this.crmSync) ? this.pushCrmState() : this.pullCrmState();
     },
-    pullCrmState({ discardPending = false } = {}) {
+    pullCrmState({ discardPending = false, forceHealth = false } = {}) {
       return serializeCrm(this.crmSync, async () => {
-        if (!(await checkApi())) {
+        if (!(await checkApi({ force: forceHealth }))) {
           this.serverOnline = false;
           if (hasCrmChanges(this.crmSync)) this.queueCrmSync();
           return false;

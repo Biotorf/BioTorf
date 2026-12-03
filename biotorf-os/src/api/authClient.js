@@ -12,18 +12,19 @@
 //
 // Если бэкенд работает в DEV_MODE (AUTH_PASSWORD пуст, сотрудников нет),
 // authState.required === false — экран входа не показывается (демо-режим).
+import { reactive } from 'vue';
 import { COMMS_API_URL } from './commsClient';
 
 const TOKEN_KEY = 'biotorf.auth.token';
 const USER_KEY = 'biotorf.auth.user';
 
-export const authState = {
+export const authState = reactive({
   token: localStorage.getItem(TOKEN_KEY) || null,
   user: (() => { try { return JSON.parse(localStorage.getItem(USER_KEY)); } catch { return null; } })(),
   // null = ещё не проверяли; true = сервер требует токен; false = DEV_MODE
   required: null,
   hasUsers: true,
-};
+});
 
 export function authToken() { return authState.token; }
 

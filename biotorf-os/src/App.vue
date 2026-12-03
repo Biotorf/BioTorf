@@ -27,7 +27,7 @@ async function closeTraining() {
   await nextTick();
   trainingTrigger?.focus({ preventScroll: true });
 }
-const pending = computed(() => ui.role === 'pending');
+const pending = computed(() => authState.user?.role === 'pending');
 
 // при старте: восстанавливаем профиль из localStorage, затем узнаём у /health,
 // требует ли сервер авторизацию; только после этого тянем CRM
@@ -45,7 +45,7 @@ function onSession() {
   // успешный вход/регистрация (в т.ч. pending): применяем сессию из authClient
   ui.applySession(authState.user);
   authChecked.value = true;
-  if (isAuthed() && !pending.value) db.pullCrmState();
+  if (isAuthed() && !pending.value) db.pullCrmState({ forceHealth: true });
   // pending-сотрудник сразу видит модалку профиля, чтобы заполнить данные
   if (authState.user && authState.user.role === 'pending') {
     ui.openMyProfile();
