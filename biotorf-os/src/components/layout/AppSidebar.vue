@@ -15,7 +15,7 @@ const primary = [
   ['warehouse', '▣', 'Склад'],
 ];
 const extra = [
-  ['orders', 'Заказы'], ['finance', 'Финансы'], ['automation', 'Автоматизация'],
+  ['orders', 'Заказы'], ['automation', 'Автоматизация'],
   ['products', 'Каталог товаров'], ['pipeline', 'Воронка сделок'], ['pilots', 'Агрономия'],
   ['registry', 'Все таблицы'], ['calendar', 'Календарь'], ['analytics', 'Аналитика'],
   ['social', 'Маркетинг'], ['media', 'Медиатека'], ['knowledge', 'База знаний'],

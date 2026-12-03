@@ -9,8 +9,8 @@ FINISHED_WAREHOUSE = "Склад готовой продукции"
 
 WAREHOUSES = {RAW: RAW_WAREHOUSE, FINISHED: FINISHED_WAREHOUSE}
 LEGACY_TYPES = {"raw": RAW, "packaging": RAW, "finished": FINISHED}
-LEDGER_UNITS = {"kg": "кг", "pcs": "шт."}
-UNIT_ALIASES = {"kg": "kg", "кг": "kg", "pcs": "pcs", "шт.": "pcs",
+LEDGER_UNITS = {"kg": "кг", "pcs": "шт.", "l": "л"}
+UNIT_ALIASES = {"l": "l", "л": "l", "kg": "kg", "кг": "kg", "pcs": "pcs", "шт.": "pcs",
                 "шт": "pcs", "штук": "pcs", "упак": "pcs", "упак.": "pcs"}
 
 PASTE = {"id": "PASTE", "name": "Паста-концентрат", "type": RAW, "unit": "kg", "stockType": "raw"}

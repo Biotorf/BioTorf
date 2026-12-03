@@ -23,6 +23,7 @@ import stock_catalog
 
 
 VERSION = "typed-stock-v1"
+LITRES_VERSION = "stock-litres-v3"
 MARKERS = "_stock_migrations"
 BALANCES = "inventoryBalances"
 EVENTS = "inventoryEvents"
@@ -37,7 +38,7 @@ SCHEMA = (
     """CREATE TABLE IF NOT EXISTS stock_catalog_items (
         catalog_item_id TEXT PRIMARY KEY,
         item_type TEXT NOT NULL CHECK (item_type IN ('RAW', 'FINISHED')),
-        stock_unit TEXT NOT NULL CHECK (stock_unit IN ('kg', 'pcs')),
+        stock_unit TEXT NOT NULL CHECK (stock_unit IN ('kg', 'pcs', 'l')),
         CONSTRAINT stock_finished_pieces CHECK (item_type <> 'FINISHED' OR stock_unit = 'pcs'),
         UNIQUE (catalog_item_id, item_type, stock_unit)
     )""",
@@ -97,7 +98,7 @@ def _decimal(minor):
 def _ledger_unit(value):
     if not isinstance(value, str):
         return None
-    return {"кг": "kg", "kg": "kg", "шт.": "pcs", "шт": "pcs", "pcs": "pcs"}.get(value)
+    return stock_catalog.UNIT_ALIASES.get(value)
 
 
 def _stock_unit(item):
@@ -109,7 +110,7 @@ def _warehouse_name(kind):
 
 
 def _classified(kind, unit):
-    return kind in ("RAW", "FINISHED") and unit in ("kg", "pcs") and (kind != "FINISHED" or unit == "pcs")
+    return kind in ("RAW", "FINISHED") and unit in ("kg", "pcs", "l") and (kind != "FINISHED" or unit == "pcs")
 
 
 def _quantities(balance, unit):
@@ -173,7 +174,7 @@ def _plan(conn, mapping):
         if not _classified(kind, unit):
             issues.append({"sku": key, "name": item.get("name"), "exception": "Укажите тип и единицу в catalog."})
             continue
-        legacy_type = "finished" if kind == "FINISHED" else "raw" if unit == "kg" else "packaging"
+        legacy_type = "finished" if kind == "FINISHED" else "packaging" if unit == "pcs" else "raw"
         catalog[key] = {**item, "type": kind, "unit": unit, "stockType": legacy_type}
         if key == "POWDER":
             catalog[key]["archived"] = True
@@ -277,6 +278,8 @@ def sync_item(tx, item):
     if not _marker(tx):
         return
     kind, unit = stock_catalog.item_type(item), _stock_unit(item)
+    if unit == "l" and not crm.get_record(tx, MARKERS, LITRES_VERSION):
+        raise ValueError("Для учёта в литрах требуется обновление схемы склада.")
     if not _classified(kind, unit):
         raise ValueError("Укажите тип и складскую единицу товара.")
     previous = tx.execute(
@@ -432,10 +435,39 @@ def migrate(conn, mapping, *, apply=False):
         tx.executemany("INSERT INTO stock_balance_totals VALUES (?, ?, ?, ?, ?)",
                        [(*key, *qty) for key, qty in totals.items()])
         marker = crm._write(tx, MARKERS, {"id": VERSION, "appliedAt": crm._now()}, VERSION)
+        crm._write(tx, MARKERS, {"id": LITRES_VERSION, "appliedAt": crm._now()}, LITRES_VERSION)
         if not _verify(tx, marker)["ready"]:
             raise ValueError("Складская проекция не прошла проверку. Изменения отменены.")
         report["applied"] = True
         return report
+
+
+def upgrade_litres(conn):
+    """Expand the existing typed projection in one transaction."""
+    tables = ("stock_catalog_items", "stock_lot_mappings", "stock_balance_totals")
+    with crm.write_transaction(conn) as tx:
+        marker = _marker(tx)
+        if not marker:
+            raise ValueError("Сначала примените миграцию typed-stock-v1.")
+        if crm.get_record(tx, MARKERS, LITRES_VERSION):
+            return {"version": LITRES_VERSION, "ready": True, "alreadyApplied": True}
+        if not _verify(tx, marker)["ready"]:
+            raise ValueError("Сначала устраните расхождения складской проекции.")
+        for definition in SCHEMA[:3]:
+            for table in tables:
+                definition = definition.replace(table, table + "_litres")
+            tx.execute(definition)
+        for table in tables:
+            tx.execute(f"INSERT INTO {table}_litres SELECT * FROM {table}")
+        for table in reversed(tables):
+            tx.execute(f"DROP TABLE {table}")
+        for table in tables:
+            tx.execute(f"ALTER TABLE {table}_litres RENAME TO {table}")
+        tx.execute(SCHEMA[3])
+        if not _verify(tx, marker)["ready"]:
+            raise ValueError("Сверка обновлённой проекции не пройдена.")
+        crm._write(tx, MARKERS, {"id": LITRES_VERSION, "appliedAt": crm._now()}, LITRES_VERSION)
+        return {"version": LITRES_VERSION, "ready": True, "applied": True}
 
 
 @contextmanager
@@ -457,6 +489,7 @@ def main():
     actions = parser.add_mutually_exclusive_group(required=True)
     actions.add_argument("--dry-run", action="store_true")
     actions.add_argument("--apply", action="store_true")
+    actions.add_argument("--upgrade-litres", action="store_true")
     parser.add_argument("--mapping", type=Path)
     args = parser.parse_args()
     try:
@@ -468,7 +501,7 @@ def main():
         else:
             connection = db.connect()
         with closing(connection) as conn:
-            report = migrate(conn, mapping, apply=args.apply)
+            report = upgrade_litres(conn) if args.upgrade_litres else migrate(conn, mapping, apply=args.apply)
     except (OSError, ValueError) as error:
         parser.exit(2, f"Миграция остановлена: {error}\n")
     print(json.dumps(report, ensure_ascii=False, indent=2))

@@ -1415,7 +1415,7 @@ def save_logistics_document(tx, body, doc_id, actor, existing=None):
                     preserve_history=not normalized.get("receiptModel"))
                 if inventory.receipt_quantities(planned) != inventory.receipt_quantities(posted["lines"]):
                     raise inventory.InventoryConflict(
-                        "Склад, партии и количество проведённой приёмки меняются после сторно.")
+                        "Поступление уже проведено. Для новых строк создайте дополнительное поступление. Для изменения проведённых строк сначала сделайте сторно.")
                 if stock_costing.enabled(tx) and stock_costing.receipt_values(
                     normalized, inventory.RECEIPT_TYPES[kind], warehouse=posted["lines"][0]["warehouse"]
                 ) != stock_costing.receipt_values(

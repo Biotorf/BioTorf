@@ -51,7 +51,8 @@ const rows = computed(() => source.value.filter((row) => statusFilter.value === 
       <label>Статус
         <select v-model="statusFilter" class="select"><option v-for="status in statuses" :key="status">{{ status }}</option></select>
       </label>
-      <a href="#/shipments?kind=supply">Поставки пасты</a>
+      <a href="#/products">Товары и рецептуры</a>
+      <a href="#/shipments?kind=supply">Поступления сырья</a>
     </div>
     <div v-if="rows.length" class="batch-grid">
       <article v-for="row in rows" :key="row.id" class="panel batch">

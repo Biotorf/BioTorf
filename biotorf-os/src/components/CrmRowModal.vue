@@ -1,5 +1,7 @@
 <script setup>
-import { FINISHED, isFinished, isPackaging, isStockFinished, RAW, RAW_WAREHOUSE, rawCatalog, stockType, stockTypes, stockUnit } from '@/data/stockCatalog';
+import { inventoryApi } from '@/api/inventoryClient';
+import InvoicePrintButton from '@/components/InvoicePrintButton.vue';
+import { FINISHED, isFinished, isPackaging, isStockFinished, RAW, rawCatalog, stockType, stockTypes, stockUnit } from '@/data/stockCatalog';
 // Ручное заполнение таблиц CRM: добавление и редактирование записи прямо из UI.
 // Поля выводятся по типовому набору для коллекции (или по ключам существующих
 // записей). Сохранение идёт через db.importCollection(coll, [rec], 'merge') —
@@ -48,25 +50,12 @@ function boolValue(value) {
   return /^(1|true|да|yes)$/i.test(String(value).trim());
 }
 
-function acceptedRawLots(doc, includePowder = false) {
-  if (doc?.kind !== 'supply' || doc.status !== 'Принят') return [];
-  return [...new Set((Array.isArray(doc.items) ? doc.items : [])
-    .filter((item) => (item?.material === 'paste' || (includePowder && item?.material === 'powder')) && item.qcStatus === 'Пройден' && item.lot)
-    .map((item) => String(item.lot)))];
-}
-function rawLots() {
-  const supply = (db.data.logistics || []).find((row) => String(row.id) === form.value.supplyId);
-  return acceptedRawLots(supply, String(props.record?.supplyId) === form.value.supplyId);
-}
 const unitOptions = ['шт.', 'упак.', 'л', 'кг', 'т'];
 const skuOptions = computed(() => db.skus.filter(isFinished).map((sku) => ({ value: String(sku.id), label: `${crmTitle(sku)} · ${sku.id}` })));
 const ENUM_FIELD = {
   type: () => Object.entries(stockTypes).map(([value, label]) => ({ value, label })),
   category: () => [{ value: 'material', label: 'Материалы' }, { value: 'packaging', label: 'Тара и упаковка' }],
-  inputLot: () => recipeProduction.value
-    ? [...new Set((db.logistics || []).filter((row) => row.warehouse === RAW_WAREHOUSE && row.status === 'Принят')
-      .flatMap((row) => row.items.filter((item) => item.material === 'paste').map((item) => item.lot)))]
-    : rawLots(),
+  inputLot: () => [...new Set(pasteBalances.value.map((row) => row.lot))],
   qcStatus: () => ['Ожидается', 'Пройден', 'Отклонён'],
   stage: () => props.coll === 'deals'
     ? [...new Set([...DEAL_STAGES, ...(db.data.deals || []).map((row) => dealStage(row.stage))].filter(Boolean))]
@@ -92,9 +81,6 @@ function referenceRows(key) {
   const coll = referenceTable(key);
   const candidates = db.data[coll] || [];
   const rows = coll === 'skus' ? candidates.filter(props.coll === 'production' ? isStockFinished : isFinished) : candidates;
-  if (key === 'supplyId') {
-    return rows.filter((row) => acceptedRawLots(row, String(row.id) === String(props.record?.supplyId)).length > 0);
-  }
   return rows.filter((row) => {
     const farm = coll === 'farms' ? row : (row.farmId && db.farmById(row.farmId));
     return !farm || canSeeFarm(farm);
@@ -112,7 +98,7 @@ function selectOptions(key) {
   const listKey = listKeyFor(key);
   if (props.coll === 'skus' && key === 'unit') {
     const pcs = { value: 'pcs', label: 'шт.' };
-    return form.value.type === RAW ? [{ value: 'kg', label: 'кг' }, pcs] : [pcs];
+    return form.value.type === RAW ? [{ value: 'kg', label: 'кг' }, { value: 'l', label: 'л' }, pcs] : [pcs];
   }
   if (Object.hasOwn(ENUM_FIELD, key) && (!['type', 'category'].includes(key) || props.coll === 'skus')) {
     const base = ENUM_FIELD[key]();
@@ -123,28 +109,42 @@ function selectOptions(key) {
 
 function onChoiceChange(key) {
   if (key === 'refKind') form.value.refId = '';
-  if (props.coll === 'skus' && key === 'type') form.value.unit = form.value.type === RAW ? 'kg' : 'pcs';
-  if (props.coll === 'skus' && key === 'category' && form.value.category === 'packaging') form.value.unit = 'pcs';
+  if (props.coll === 'skus' && key === 'type') form.value.unit = form.value.type === RAW ? '' : 'pcs';
   if (props.coll === 'production' && key === 'sku') {
     form.value.inputLot = '';
     form.value.pasteUsedKg = '';
-  }
-  if (key === 'supplyId') {
-    const lots = rawLots();
-    form.value.inputLot = lots.length === 1 ? lots[0] : '';
   }
   if ((key === 'sku' || key === 'skuId') && form.value[key] && fields.value.includes('product')) {
     const sku = db.skus.find((row) => String(row.id) === form.value[key]);
     if (sku) form.value.product = sku.name;
   }
 }
-function fieldLabel(key) { return crmFieldLabel(props.coll, key); }
+function fieldLabel(key) {
+  if (props.coll === 'production' && key === 'inputLot') return 'Партия пасты (необязательно)';
+  if (props.coll === 'skus' && form.value.type === RAW && key === 'price') return 'Справочная цена';
+  return crmFieldLabel(props.coll, key);
+}
 
 const linkedDraft = ref(null);
 let referenceTrigger = null;
 const linkedInitial = computed(() => linkedDraft.value?.coll === 'farms' ? {
   owner: ui.role === 'sales' ? (ui.login || ui.name || 'Менеджер А') : '',
 } : { type: FINISHED, unit: 'pcs' });
+
+function editRecipe() {
+  if (!productionItem.value || !canEditCollection('skus')) return;
+  referenceTrigger = document.activeElement;
+  linkedDraft.value = { coll: 'skus', key: 'sku', record: productionItem.value, recipe: true };
+}
+
+function editSelectedClient() {
+  const record = db.farms.find((row) => String(row.id) === form.value.farmId);
+  if (!record || !canEditCollection('farms')) return;
+  referenceTrigger = document.activeElement;
+  linkedDraft.value = { coll: 'farms', key: 'farmId', record };
+}
+const invoiceClient = computed(() => props.coll === 'invoices' &&
+  db.farms.some((row) => String(row.id) === form.value.farmId && canSeeFarm(row)));
 
 function canCreateReference(coll) {
   return props.allowReferenceCreate && ['farms', 'skus'].includes(coll) && canEditCollection(coll);
@@ -166,7 +166,7 @@ async function closeReference() {
 
 function referenceSaved(record) {
   const target = linkedDraft.value;
-  if (!target || !record?.id) return;
+  if (!target || !record?.id || target.recipe) return;
   if (target.item) {
     target.item.sku = String(record.id);
     selectSku(target.item);
@@ -184,6 +184,7 @@ const fields = computed(() => props.requisitesOnly
   : crmFields(props.coll, [props.record || props.initialValues]));
 const form = ref({});
 const components = ref([]);
+const pasteBalances = ref([]);
 const productionPreview = ref({ loading: false, result: null, error: '' });
 const componentOptions = computed(() => rawCatalog(db.skus).map((row) => ({
   value: row.id, label: `${row.name || row.id} · ${stockUnit(row)}`,
@@ -197,15 +198,15 @@ const showExtraFields = ref(false);
 const coreFields = {
   skus: ['id', 'name', 'type', 'category', 'unit', 'line', 'pack', 'price', 'recipeVersion'],
   production: ['date', 'sku', 'lot', 'qty', 'unit', 'plannedVolumeL', 'plannedPasteKg', 'status',
-    'supplyId', 'inputLot', 'pasteUsedKg', 'actualQty', 'qcStatus'],
+    'inputLot', 'actualQty', 'qcStatus'],
 };
 const visibleFields = computed(() => fields.value.filter((key) => !['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'materialsCost', 'unitCost'].includes(key) &&
   (props.coll !== 'skus' || key !== 'stockType') &&
   (props.coll !== 'skus' || (form.value.type === RAW
     ? ['id', 'name', 'type', 'category', 'unit', 'price', 'notes'].includes(key)
     : !['category', 'unit'].includes(key))) &&
-  (!recipeProduction.value || (!['supplyId', 'powderUsedKg', 'pasteUsedKg'].includes(key) &&
-    (recipeIncludesPaste.value || !['inputLot', 'pasteUsedKg'].includes(key)))) &&
+  (props.coll !== 'production' || (!['supplyId', 'powderUsedKg', 'pasteUsedKg', 'plannedPowderKg'].includes(key) &&
+    (recipeIncludesPaste.value || key !== 'inputLot'))) &&
   (!props.requisitesOnly || key !== 'id') &&
   (!coreFields[props.coll] || showExtraFields.value || coreFields[props.coll].includes(key) ||
     (props.coll === 'production' && ['powderUsedKg', 'plannedPowderKg'].includes(key) && props.record?.[key] != null))));
@@ -251,7 +252,9 @@ function isJsonField(key) {
 function initForm() {
   const f = {};
   for (const k of fields.value) {
-    const v = crmValue(props.coll, props.record || props.initialValues, k);
+    const v = k === 'date' && !props.record && !props.initialValues.date && ['production', 'invoices'].includes(props.coll)
+      ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Bishkek' }).format(new Date())
+      : crmValue(props.coll, props.record || props.initialValues, k);
     f[k] = v == null || v === '' ? ''
       : BOOL_FIELDS.has(k) ? String(boolValue(v))
       : typeof v === 'object' ? JSON.stringify(v)
@@ -260,7 +263,8 @@ function initForm() {
   if (props.coll === 'skus') {
     const product = props.record || props.initialValues;
     f.type = stockType(product);
-    f.unit = f.type === RAW && stockUnit(product) === 'кг' ? 'kg' : 'pcs';
+    if (f.type !== RAW) f.unit = 'pcs';
+    else if (props.record) f.unit = { 'кг': 'kg', 'л': 'l', 'шт.': 'pcs' }[stockUnit(product)];
     if (f.type === RAW) f.category = isPackaging(product) ? 'packaging' : 'material';
   }
   components.value = (props.record?.components || []).map((row) => ({ ...row }));
@@ -286,6 +290,11 @@ function setDictionaryBusy(key, saving) {
 }
 
 onMounted(() => {
+  if (props.coll === 'production') {
+    inventoryApi.list().then(({ balances }) => {
+      pasteBalances.value = balances.filter((row) => row.sku === 'PASTE' && row.warehouseType === RAW && Number(row.available) > 0);
+    }).catch(() => {});
+  }
   if (props.inline) {
     heading.value?.focus({ preventScroll: true });
     heading.value?.scrollIntoView({ block: 'nearest' });
@@ -322,24 +331,9 @@ async function save() {
         throw new Error('Сырья недостаточно для проведения. Проверьте потребность и остатки.');
       }
     }
-    if (props.coll === 'production' && !recipeProduction.value) {
-      const { supplyId, inputLot, status, qcStatus, plannedVolumeL, actualQty, powderUsedKg, pasteUsedKg } = form.value;
-      const linkedSupply = (db.data.logistics || []).find((row) => String(row.id) === supplyId);
-      const isPasteLot = linkedSupply?.items?.some((item) => item.lot === inputLot && item.material === 'paste');
-      const actualUsed = isPasteLot ? pasteUsedKg : powderUsedKg;
-      const changed = (...keys) => !isEdit.value || keys.some((key) => form.value[key] !== initial[key]);
-      const validLot = !!supplyId && !!inputLot && rawLots().includes(inputLot);
-      if (changed('supplyId', 'inputLot') && (supplyId || inputLot) && !validLot) {
-        throw new Error('Выберите принятую поставку сырья и партию, прошедшую контроль качества.');
-      }
-      const finishing = status === 'Завершено' && Number(String(plannedVolumeL).replace(',', '.')) > 0
-        && changed('status', 'qcStatus', 'plannedVolumeL', 'actualQty', 'pasteUsedKg', 'powderUsedKg', 'supplyId', 'inputLot');
-      if (finishing && (
-        !validLot || !(Number(String(actualQty).replace(',', '.')) > 0) ||
-        !(Number(String(actualUsed).replace(',', '.')) > 0) || !['Пройден', 'Отклонён'].includes(qcStatus)
-      )) {
-        throw new Error('Для завершения партии укажите принятую партию сырья, фактический выпуск, расход сырья и результат контроля качества.');
-      }
+    if (props.coll === 'production' && !recipeProduction.value && form.value.status === 'Завершено' &&
+        props.record?.status !== 'Завершено') {
+      throw new Error('Выберите готовый товар из каталога и заполните его рецептуру.');
     }
     if (props.coll === 'skus') {
       const { recipeVersion, pasteKgPerL, powderKgPerL, lossPct } = form.value;
@@ -459,12 +453,18 @@ async function removeRecord() {
         <div v-for="k in visibleFields" :key="k" class="field" :class="{ wide: (LONG_FIELDS.has(k) || isJsonField(k)) }">
           <label class="fname" :for="fieldId(k)">{{ fieldLabel(k) }}</label>
           <CrmSelectField v-if="isSelectField(k)" :id="fieldId(k)" v-model="form[k]" :label="fieldLabel(k)"
-            hide-label searchable :options="selectOptions(k)" :list-key="listKeyFor(k)" :allow-create="canCreateReference(referenceTable(k))"
+            hide-label searchable :always-search="coll === 'invoices' && k === 'farmId'"
+            :allow-edit="k === 'farmId' && invoiceClient && canEditCollection('farms')"
+            @edit-request="editSelectedClient" :placeholder="k === 'inputLot' ? 'Подобрать автоматически' : undefined" :options="selectOptions(k)" :list-key="listKeyFor(k)" :allow-create="canCreateReference(referenceTable(k))"
             :disabled="busy || !!linkedDraft || (k === 'stage' && coll === 'deals' && !!record?.journeyId) || (k === 'refId' && !referenceTable(k))"
             @change="onChoiceChange(k)" @create-request="createReference(referenceTable(k), k)" @busy-change="setDictionaryBusy(k, $event)" />
           <textarea v-else-if="LONG_FIELDS.has(k) || isJsonField(k)" :id="fieldId(k)" v-model="form[k]" rows="3"></textarea>
-          <input v-else :id="fieldId(k)" v-model="form[k]" :readonly="(k === 'id' && isEdit) || (coll === 'production' && ['plannedPasteKg', 'plannedPowderKg'].includes(k))" :placeholder="k === 'id' && !isEdit ? 'Можно оставить пустым' : undefined" :inputmode="NUM_FIELDS.has(k) ? 'decimal' : undefined" />
+          <input v-else :id="fieldId(k)" v-model="form[k]" :type="['date', 'due'].includes(k) ? 'date' : 'text'" :readonly="(k === 'id' && isEdit) || (coll === 'production' && ['plannedPasteKg', 'plannedPowderKg'].includes(k))" :placeholder="k === 'id' && !isEdit ? 'Можно оставить пустым' : undefined" :inputmode="NUM_FIELDS.has(k) ? 'decimal' : undefined" />
+          <a v-if="k === 'farmId' && invoiceClient" class="mini"
+            :href="'#/crm?client=' + encodeURIComponent(form.farmId)" target="_blank" rel="noopener">Открыть карточку клиента</a>
         </div>
+        <button v-if="recipeProduction && !hasRecipe && canEditCollection('skus')" type="button" class="btn slim wide"
+          :disabled="busy || !!linkedDraft" @click="editRecipe">Настроить рецептуру</button>
         <ProductionRequirements v-if="recipeProduction && !postedProduction" :key="form.sku"
           v-model:state="productionPreview" class="items wide" :sku="form.sku"
           :quantity="form.actualQty || form.qty" :has-recipe="hasRecipe"
@@ -474,11 +474,12 @@ async function removeRecord() {
             {{ showExtraFields ? 'Скрыть дополнительные поля' : 'Дополнительные поля' }}
           </button>
         </div>
-        <CrmRowModal v-if="linkedDraft" inline class="wide linked-editor" :coll="linkedDraft.coll" :key="linkedDraft.coll"
+        <CrmRowModal v-if="linkedDraft" inline class="wide linked-editor" :coll="linkedDraft.coll" :key="linkedDraft.record?.id || linkedDraft.coll" :record="linkedDraft.record"
           :initial-values="linkedInitial" :allow-reference-create="false" @saved="referenceSaved" @close="closeReference" />
         <div v-if="error" class="err" role="alert">{{ error }}</div>
       </div>
       <div class="foot">
+        <InvoicePrintButton v-if="coll === 'invoices' && record" :invoice="record" />
         <button v-if="isEdit && !requisitesOnly" type="button" class="btn slim danger-text remove" :disabled="busy || addingBusy || !!linkedDraft" @click="removeRecord">🗑 Удалить запись</button>
         <button type="button" class="btn ghost slim" :disabled="busy || addingBusy || !!linkedDraft" @click="emit('close')">Отмена</button>
         <button type="button" class="btn primary slim" :disabled="busy || addingBusy || !!linkedDraft" @click="save">{{ busy ? 'Сохранение…' : recipeProduction && !postedProduction && form.status === 'Завершено' ? 'Произвести' : 'Сохранить' }}</button>

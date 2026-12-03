@@ -99,6 +99,10 @@ async function openEditor(doc = null, initialValues = undefined) {
   logisticsForm.value?.scrollIntoView({ block: 'start' });
 }
 
+function openAdditionalReceipt(doc) {
+  openEditor(null, { kind: 'supply', party: doc.party, base: `Дополнение к поступлению № ${doc.number}` });
+}
+
 function openShipmentDocument(shipment) {
   const existing = db.logistics.find((doc) => doc.shipmentId === shipment.id);
   if (existing) return openEditor(existing);
@@ -197,17 +201,17 @@ function canPostDispatch(doc) {
 
     <div class="chips" style="margin-bottom:16px">
       <button class="btn slim" :class="{ primary: tab === 'dispatch' }" @click="locationTab('dispatch')">
-        Отгрузки
+        ← Отгрузки
       </button>
       <button class="btn slim" :class="{ primary: tab === 'supply' }" @click="locationTab('supply')">
-        Поступления сырья
+        Поступления сырья →
       </button>
       <span v-if="syncing" class="mini right">синхронизация…</span>
     </div>
 
     <div v-if="logisticsEditor" ref="logisticsForm" class="logistics-form">
       <LogisticsDocEditor :key="logisticsEditor.doc?.id || logisticsEditor.kind"
-        inline :doc="logisticsEditor.doc" :kind="logisticsEditor.kind" :initial-values="logisticsEditor.initialValues" @close="logisticsEditor = null" />
+        inline :doc="logisticsEditor.doc" :kind="logisticsEditor.kind" :initial-values="logisticsEditor.initialValues" @additional-receipt="openAdditionalReceipt" @close="logisticsEditor = null" />
     </div>
 
     <div class="stats">

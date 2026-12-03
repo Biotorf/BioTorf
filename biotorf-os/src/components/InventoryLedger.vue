@@ -99,7 +99,7 @@ const unsortedLots = computed(() => balances.value.filter((row) => !balanceWareh
 const visibleGroups = computed(() => {
   const groups = new Map();
   const serverTotals = new Map(totals.value.filter((row) => row.warehouseType === warehouseType.value)
-    .map((row) => [row.catalogItemId + (row.stockUnit === 'kg' ? ':кг' : ':шт.'), row]));
+    .map((row) => [row.catalogItemId + ':' + stockUnit({ unit: row.stockUnit }), row]));
   for (const row of balances.value) {
     if (balanceWarehouseType(row) !== warehouseType.value || Number(row.onHand) <= 0) continue;
     const key = row.sku + ':' + row.unit;
@@ -136,12 +136,7 @@ const visibleEvents = computed(() => events.value.filter((event) =>
   (!selectedBalance.value || event.lines?.some((line) => sameLot(line, selectedBalance.value))) &&
   includesQuery([eventLabel(event), event.reference, event.orderId, event.createdBy, event.source?.id,
     ...(event.lines || []).flatMap((line) => [labelSku(line.sku), line.sku, line.lot, line.warehouse])])));
-const knownWarehouses = computed(() => [...new Set([
-  RAW_WAREHOUSE, FINISHED_WAREHOUSE,
-  ...balances.value.map((row) => row.warehouse),
-  ...logisticsDocuments.value.map((row) => row.warehouse),
-  ...db.warehouse.map((row) => row.warehouse || row.location),
-].filter(Boolean))]);
+const knownWarehouses = [RAW_WAREHOUSE, FINISHED_WAREHOUSE];
 const knownLots = computed(() => [...new Set(balances.value.map((row) => row.lot))]);
 const finishedSkus = computed(() => [...new Set([
   ...(db.skus || []).filter(isFinished).map((row) => row.id),
@@ -349,7 +344,7 @@ function toPayload() {
     if (!row.sku || !row.lot.trim() || !row.warehouse.trim() || !/^-?\d+(\.\d{1,4})?$/.test(amount)
       || Math.abs(quantity) >= 1e11 || !quantity || (unit === 'шт.' && !Number.isInteger(quantity))
       || (draft.type !== 'adjustment' && quantity < 0)) {
-      throw new Error(`Строка ${index + 1}. Укажите товар, партию, склад и количество (целое для шт., до четырёх знаков после запятой для кг).`);
+      throw new Error(`Строка ${index + 1}. Укажите товар, партию, склад и количество (целое для шт., до четырёх знаков после запятой для кг и л).`);
     }
     return { sku: row.sku, lot: row.lot.trim(), warehouse: row.warehouse.trim(), unit, qty: amount,
       ...(row.unitCost !== undefined && row.unitCost !== '' ? { unitCost: row.unitCost } : {}) };
@@ -489,7 +484,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
               :options="skuOptions(form.type).map((sku) => ({ value: sku, label: `${labelSku(sku)} · ${sku}` }))"
               required searchable placeholder="Выберите товар" />
             <label>Партия <input v-model="row.lot" class="input" :list="lotListId" required maxlength="100" /></label>
-            <CrmSelectField v-model="row.warehouse" class="field" label="Склад" :options="knownWarehouses" list-key="locations"
+            <CrmSelectField v-model="row.warehouse" class="field" label="Склад" :options="knownWarehouses"
               required searchable placeholder="Выберите склад" @busy-change="setWarehouseBusy(row, $event)" />
             <label>Количество{{ row.sku ? ', ' + unitFor(row.sku) : '' }}
               <input v-model="row.qty" class="input" inputmode="decimal" required maxlength="24" />

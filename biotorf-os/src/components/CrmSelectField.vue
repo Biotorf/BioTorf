@@ -10,12 +10,14 @@ const props = defineProps({
   listKey: { type: String, default: '' },
   disabled: Boolean,
   searchable: Boolean,
+  alwaysSearch: Boolean,
+  allowEdit: Boolean,
   allowCreate: Boolean,
   hideLabel: Boolean,
   required: Boolean,
   placeholder: { type: String, default: '— не выбрано —' },
 });
-const emit = defineEmits(['update:modelValue', 'change', 'create-request', 'busy-change']);
+const emit = defineEmits(['update:modelValue', 'change', 'create-request', 'edit-request', 'busy-change']);
 const db = useDbStore();
 const fallbackId = useId();
 const controlId = computed(() => props.id || fallbackId);
@@ -49,7 +51,7 @@ const options = computed(() => {
   return [...byValue.values()];
 });
 
-const showSearch = computed(() => props.searchable && options.value.length >= 10);
+const showSearch = computed(() => props.searchable && (props.alwaysSearch || options.value.length >= 10));
 const filtered = computed(() => {
   const term = showSearch.value ? query.value.trim().toLocaleLowerCase('ru') : '';
   return term ? options.value.filter(({ key, label }) => key === selected.value ||
@@ -113,6 +115,8 @@ async function saveOption() {
         <option value="">{{ placeholder }}</option>
         <option v-for="option in filtered" :key="option.key" :value="option.key">{{ option.label }}</option>
       </select>
+      <button v-if="allowEdit && selected" class="btn slim" type="button" :disabled="disabled || saving"
+        :aria-label="`Изменить · ${label}`" @click="emit('edit-request')">Изменить</button>
       <button v-if="canAdd" class="btn slim plus" type="button" :disabled="disabled || saving"
         :aria-label="`${listKey ? 'Добавить значение' : 'Создать запись'} · ${label}`"
         :aria-expanded="listKey ? adding : undefined" :title="listKey ? 'Добавить значение в справочник' : 'Создать связанную запись'"

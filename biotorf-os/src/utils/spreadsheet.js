@@ -51,8 +51,8 @@ export function toXmlSpreadsheet(rows, sheetName = 'Лист1') {
 }
 
 // ── Печать документа/акта в отдельном окне (→ Ctrl+P или «Сохранить как PDF») ──
-export function printHtml(title, bodyHtml) {
-  const win = window.open('', '_blank', 'width=900,height=700');
+export function printHtml(title, bodyHtml, printWindow) {
+  const win = printWindow ?? window.open('', '_blank', 'width=900,height=700');
   if (!win) { alert('Браузер заблокировал окно печати — разрешите всплывающие окна'); return false; }
   win.document.write(`<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
 <style>

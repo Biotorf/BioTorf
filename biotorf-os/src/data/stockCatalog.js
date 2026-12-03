@@ -21,7 +21,7 @@ export const isStockFinished = (product) => !product?.archived && (
 export const isFinished = isStockFinished;
 export const isPackaging = (product) => product?.category
   ? product.category === 'packaging' : product?.stockType === 'packaging';
-export const stockUnit = (product) => ['kg', 'кг'].includes(product?.unit) || (
+export const stockUnit = (product) => ['l', 'л'].includes(product?.unit) ? 'л' : ['kg', 'кг'].includes(product?.unit) || (
   !['pcs', 'шт', 'шт.'].includes(product?.unit) && product?.stockType === 'raw'
 ) ? 'кг' : 'шт.';
 

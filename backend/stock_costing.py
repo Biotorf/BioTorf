@@ -48,7 +48,7 @@ def receipt_values(document, material, *, warehouse=None):
             continue
         sku = material.upper() if material else row["skuId"]
         unit = "кг" if material else row["unit"]
-        if unit not in {"кг", "шт."}:
+        if unit not in stock_catalog.LEDGER_UNITS.values():
             unit = stock_catalog.LEDGER_UNITS[stock_catalog.UNIT_ALIASES[unit]]
         key = sku, row["lot"], warehouse or document["warehouse"], unit
         values[key] = values.get(key, ZERO) + Decimal(str(row["qty"])) * price(row.get("price"))

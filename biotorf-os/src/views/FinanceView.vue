@@ -1,4 +1,5 @@
 <script setup>
+import InvoicePrintButton from '@/components/InvoicePrintButton.vue';
 import { computed, ref } from 'vue';
 import { useDbStore } from '@/stores/db';
 import { useUiStore } from '@/stores/ui';
@@ -58,7 +59,7 @@ function addPayment(invoice) {
   <section>
     <header class="pagehead">
       <div>
-        <h1>Финансы</h1>
+        <h1>Счета и платежи</h1>
         <BackendBadge collection="invoices" />
       </div>
       <button v-if="canEditCollection(mode)" type="button" class="btn primary" @click="openEditor(mode)">
@@ -98,7 +99,8 @@ function addPayment(invoice) {
 
     <CrmDataTable v-if="mode === 'invoices'" coll="invoices" :rows="visibleInvoices" empty="Счета не найдены.">
       <template #actions="{ row }">
-        <button class="btn slim ghost" @click="ui.openRecord('invoice', row.id)">Открыть</button>
+        <button class="btn slim ghost" @click="canEditCollection('invoices') ? openEditor('invoices', row) : ui.openRecord('invoice', row.id)">Открыть</button>
+        <InvoicePrintButton :invoice="row" />
         <button v-if="row.journeyId" class="btn slim ghost" @click="ui.openJourney(row.journeyId)">Продажа</button>
         <button v-if="canEditCollection('payments') && db.invoiceBalance(row) > 0 && !cancellations.has(row.status)"
                 class="btn slim" @click="addPayment(row)">Внести платёж</button>

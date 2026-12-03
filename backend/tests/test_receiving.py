@@ -42,6 +42,25 @@ class RawReceiptTest(unittest.TestCase):
         self.assertEqual({(row["catalogItemId"], row["warehouseType"]): row["onHand"] for row in state["totals"]},
                          {("PASTE", "RAW"): "1.2345", ("BOTTLE", "RAW"): "12"})
 
+    def test_second_line_with_litres_can_be_added_to_a_draft_and_consumed(self):
+        crm.upsert(self.conn, "skus", {"id": "WATER", "name": "Вода", "type": "RAW", "unit": "l"})
+        crm.upsert(self.conn, "skus", {"recipeVersion": "1", "components": [
+            {"sku": "WATER", "qty": "0.375"}, {"sku": "BOTTLE", "qty": "1"}
+        ]}, "HOME", merge=True)
+        bottle = {"skuId": "BOTTLE", "lot": "B", "qty": 12, "price": 2, "unit": "pcs"}
+        water = {"skuId": "WATER", "lot": "W", "qty": 6.5, "price": 4, "unit": "l"}
+        self.save([bottle], status="Черновик")
+        self.save([bottle, water], status="Черновик")
+        self.save([bottle, water])
+        with self.assertRaises(inventory.InventoryConflict):
+            self.save([bottle, water, {**bottle, "lot": "another"}])
+        crm.upsert(self.conn, "production", {"id": "RUN", "sku": "HOME", "lot": "FG",
+            "status": "Завершено", "qcStatus": "Пройден", "actualQty": 4})
+        totals = {row["catalogItemId"]: (row["stockUnit"], row["onHand"], row["stockValue"])
+                  for row in inventory.get_state(self.conn)["totals"]}
+        self.assertEqual(totals, {"WATER": ("l", "5", "20"), "BOTTLE": ("pcs", "8", "16"),
+                                  "HOME": ("pcs", "4", "14")})
+
     def test_finished_items_and_incorrect_warehouse_are_rejected_atomically(self):
         paste = {"skuId": "PASTE", "lot": "LOT-1", "qty": 1, "price": 5, "unit": "kg", "qcStatus": "Пройден"}
         finished = {"skuId": "HOME", "lot": "LOT-2", "qty": 3, "unit": "pcs"}

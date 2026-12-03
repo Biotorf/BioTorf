@@ -21,7 +21,7 @@ const props = defineProps({
   initialValues: { type: Object, default: () => ({}) },
   inline: Boolean,
 });
-const emit = defineEmits(['close']);
+const emit = defineEmits(['close', 'additional-receipt']);
 
 const db = useDbStore();
 const ui = useUiStore();
@@ -55,7 +55,7 @@ const form = reactive({
   party: source?.party || '',
   farmId: source?.farmId || '',
   orderId: source?.orderId || '',
-  warehouse: source?.warehouse ?? ((source?.kind || props.kind) === 'supply' ? RAW_WAREHOUSE : ''),
+  warehouse: source?.warehouse ?? ((source?.kind || props.kind) === 'supply' ? RAW_WAREHOUSE : FINISHED_WAREHOUSE),
   vehicle: source?.vehicle || '',
   driver: source?.driver || '',
   base: source?.base || '',
@@ -94,11 +94,7 @@ const orders = computed(() => db.orders.filter((order) => {
   value: order.id,
   label: [order.number || order.num || order.id, db.farmById(order.farmId)?.name].filter(Boolean).join(' · '),
 })));
-const warehouses = computed(() => [...new Set([
-  RAW_WAREHOUSE, FINISHED_WAREHOUSE,
-  ...db.warehouse.map((row) => row.warehouse || row.location),
-  ...db.logistics.map((row) => row.warehouse),
-].filter(Boolean))]);
+const warehouses = [FINISHED_WAREHOUSE];
 const suppliers = computed(() => logisticsOptions('party', 'supply'));
 const vehicles = computed(() => logisticsOptions('vehicle'));
 const drivers = computed(() => logisticsOptions('driver'));
@@ -254,8 +250,8 @@ function validatePayload(payload) {
     if (item.unit === 'шт.' && !Number.isInteger(item.qty)) {
       throw new Error(`В строке ${number} укажите целое количество в штуках.`);
     }
-    if (item.unit === 'кг' && !/^\d+(?:\.\d{1,4})?$/.test(String(item.qty))) {
-      throw new Error(`В строке ${number} укажите массу в кг с точностью до четырёх знаков после запятой.`);
+    if (['кг', 'л'].includes(item.unit) && !/^\d+(?:\.\d{1,4})?$/.test(String(item.qty))) {
+      throw new Error(`В строке ${number} укажите количество в выбранной единице с точностью до четырёх знаков после запятой.`);
     }
     if (item.material === 'paste' && payload.status === 'Принят' && item.qcStatus !== 'Пройден') {
       throw new Error('Перед приёмкой подтвердите контроль качества партии пасты.');
@@ -411,7 +407,7 @@ function exportCsv() {
       <CrmSelectField v-else v-model="form.party" class="field" label="Поставщик" :options="suppliers"
         list-key="suppliers" searchable required placeholder="Выберите поставщика" @busy-change="setListBusy('suppliers', $event)" />
       <CrmSelectField v-if="isDispatch" v-model="form.warehouse" class="field" :label="label('warehouse')" :options="warehouses"
-        list-key="locations" searchable placeholder="Выберите склад" @busy-change="setListBusy('locations', $event)" />
+        placeholder="Выберите склад" />
       <div v-else class="field">
         <label :for="fieldId('warehouse')">Склад назначения</label>
         <input :id="fieldId('warehouse')" :value="destination" class="input" readonly />
@@ -471,7 +467,7 @@ function exportCsv() {
             </td>
             <td>
               <input v-model.number="it.qty" :readonly="receiptStockLocked" type="number" min="0"
-                :step="isDispatch ? 'any' : itemUnit(it) === 'кг' ? '0.0001' : '1'"
+                :step="isDispatch ? 'any' : itemUnit(it) === 'шт.' ? '1' : '0.0001'"
                 :aria-label="label('qty')" class="input slim-in num-in">
             </td>
             <td>
@@ -520,10 +516,13 @@ function exportCsv() {
       </div>
     </div>
 
-    <p v-if="!isDispatch && form.status === 'Принят' && !receiptStockLocked" class="mini">
+    <p v-if="receiptStockLocked" class="mini">Поступление проведено. Новые позиции можно оформить дополнительным поступлением.</p>
+    <p v-else-if="!isDispatch && form.status === 'Принят' && !receiptStockLocked" class="mini">
       При сохранении принятого поступления CRM оприходует позиции на складе сырья.
     </p>
     <div class="editor-actions">
+      <button v-if="receiptStockLocked && canWrite" type="button" class="btn"
+        @click="emit('additional-receipt', savedDoc)">Дополнительное поступление</button>
       <button class="btn" :disabled="saving || busyLists.size > 0" @click="closeEditor">{{ canWrite ? 'Отмена' : 'Закрыть' }}</button>
       <span v-if="saveError" class="danger-text" role="alert">{{ saveError }}</span>
       <button v-if="canWrite" class="btn" :disabled="disabled" @click="save(false)">Сохранить и остаться</button>

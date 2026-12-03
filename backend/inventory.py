@@ -57,9 +57,9 @@ def _number(value, unit: str) -> Decimal:
         raise ValueError("Количество должно быть числом")
     try:
         number = Decimal(str(value).strip().replace(",", "."))
-        quantum = Decimal("0.0001") if unit == "кг" else Decimal("1")
+        quantum = Decimal("0.0001") if unit in {"кг", "л"} else Decimal("1")
         if not number.is_finite() or abs(number) > Decimal("99999999999.9999") or number.quantize(quantum) != number:
-            raise ValueError("Укажите до четырёх знаков после запятой для кг и целое число для шт.")
+            raise ValueError("Укажите до четырёх знаков после запятой для кг и л, целое число для шт.")
         return number.quantize(quantum)
     except (InvalidOperation, ArithmeticError) as exc:
         raise ValueError("Некорректное количество") from exc
@@ -193,7 +193,7 @@ def _normalize(raw: dict) -> dict:
         wh = _text(line.get("warehouse"), "Склад")
         unit = _text(line.get("unit"), "Единица")
         expected_unit = "кг" if sku in RAW_SKUS else "шт."
-        if unit not in ({expected_unit} if sku in RAW_SKUS else {"шт.", "кг"}):
+        if unit not in ({expected_unit} if sku in RAW_SKUS else {"шт.", "кг", "л"}):
             raise ValueError(f"Для SKU «{sku}» единица учёта — {expected_unit}")
         qty = _number(line.get("qty"), unit)
         if not qty or (kind not in {"adjustment", "production_recipe"} and qty < 0):

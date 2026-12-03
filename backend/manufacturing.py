@@ -32,7 +32,10 @@ def _positive(value, unit, label):
 
 
 def _unit_label(item):
-    return "кг" if stock_catalog.item_unit(item) == "kg" else "шт."
+    unit = stock_catalog.LEDGER_UNITS.get(stock_catalog.item_unit(item))
+    if not unit:
+        raise ValueError("У компонента не указана складская единица.")
+    return unit
 
 
 def _component_rows(tx, rows, *, manual=False):
@@ -85,15 +88,15 @@ def normalize_catalog(tx, record, current):
 
     unit = (stock_catalog.UNIT_ALIASES.get(str(record.get("unit") or "").strip().lower())
             if explicit_type else stock_catalog.item_unit(record))
-    if (kind == "FINISHED" and unit != "pcs") or (kind == "RAW" and unit not in {"kg", "pcs"}):
-        raise ValueError("Для сырья выберите кг или шт., для готовой продукции — шт.")
+    if (kind == "FINISHED" and unit != "pcs") or (kind == "RAW" and unit not in {"kg", "pcs", "l"}):
+        raise ValueError("Для сырья выберите кг, л или шт., для готовой продукции — шт.")
     previous_type = stock_catalog.item_type(current or {})
     previous_unit = stock_catalog.item_unit(current or {})
     if current and previous_type and (previous_type, previous_unit) != (kind, unit):
         if any(row["sku"] == record["id"] for row in crm.list_records(tx, inventory.BALANCES)):
             raise ValueError("Тип и единицу товара со складской историей менять нельзя. Создайте новый артикул.")
 
-    compatibility_type = "finished" if kind == "FINISHED" else ("raw" if unit == "kg" else "packaging")
+    compatibility_type = "finished" if kind == "FINISHED" else ("packaging" if unit == "pcs" else "raw")
     previous = current or {}
     record = {**record, "type": kind, "unit": unit, "stockType": compatibility_type,
               "createdAt": previous.get("createdAt") or previous.get("_updatedAt") or crm._now()}
@@ -151,7 +154,7 @@ def _component_plan(tx, batch):
         component = sku(tx, key)
         unit = _unit_label(component)
         qty = Decimal(row["qty"]) * count
-        if unit == "кг":
+        if unit in {"кг", "л"}:
             qty = qty.quantize(Decimal("0.0001"), rounding=ROUND_HALF_UP)
         needed = _positive(qty, unit, "расход компонента")
         candidates = [balance for balance in balances if balance["sku"] == key and balance["unit"] == unit

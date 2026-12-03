@@ -48,7 +48,7 @@ watch(galleryHeading, (heading) => {
 function openNewProduct() {
   editor.value = { record: null, initial: {
     type: category.value,
-    unit: category.value === RAW && rawCategory.value !== 'packaging' ? 'kg' : 'pcs',
+    unit: category.value === RAW ? '' : 'pcs',
     category: category.value === RAW && rawCategory.value === 'packaging' ? 'packaging' : '',
   } };
 }
