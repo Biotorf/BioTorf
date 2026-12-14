@@ -61,6 +61,23 @@ class RawReceiptTest(unittest.TestCase):
         self.assertEqual(totals, {"WATER": ("l", "5", "20"), "BOTTLE": ("pcs", "8", "16"),
                                   "HOME": ("pcs", "4", "14")})
 
+    def test_depleted_item_disappears_from_card_but_remains_in_receipt(self):
+        items = [{"skuId": "BOTTLE", "lot": "B", "qty": 2, "price": 5, "unit": "pcs"},
+                 {"skuId": "PASTE", "lot": "P", "qty": 3, "price": 4, "unit": "kg", "qcStatus": "Пройден"}]
+        self.assertEqual(self.save(items)["depletedReceiptItems"], [])
+        event = inventory.post_event(self.conn, {
+            "id": "ADJUST", "type": "adjustment", "reference": "Инвентаризация", "lines": [
+                {"sku": "BOTTLE", "lot": "B", "warehouse": stock_catalog.RAW_WAREHOUSE,
+                 "qty": "-2", "unit": "шт."}
+            ],
+        }, actor="test", role="warehouse")["event"]
+        doc = logistics.get_doc(self.conn, "SUP-1")
+        self.assertEqual(main.logistics_stock_status(self.conn, doc)["depletedReceiptItems"], [0])
+        self.assertEqual(len(doc["items"]), 2)
+        inventory.post_event(self.conn, {"id": "UNDO", "type": "reversal", "reverseOf": event["id"],
+                                         "reference": "Повторная сверка"}, actor="test", role="warehouse")
+        self.assertEqual(main.logistics_stock_status(self.conn, doc)["depletedReceiptItems"], [])
+
     def test_finished_items_and_incorrect_warehouse_are_rejected_atomically(self):
         paste = {"skuId": "PASTE", "lot": "LOT-1", "qty": 1, "price": 5, "unit": "kg", "qcStatus": "Пройден"}
         finished = {"skuId": "HOME", "lot": "LOT-2", "qty": 3, "unit": "pcs"}

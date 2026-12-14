@@ -1,8 +1,8 @@
 import { COMMS_API_URL } from './commsClient';
 
-async function request(options = {}) {
+async function request(options = {}, path = '') {
   const { authHeaders } = await import('./authClient');
-  const response = await fetch(COMMS_API_URL + '/api/inventory', {
+  const response = await fetch(COMMS_API_URL + '/api/inventory' + path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     signal: AbortSignal.timeout(8000),
@@ -25,6 +25,7 @@ async function request(options = {}) {
 
 export const inventoryApi = {
   list: () => request(),
+  initializeValuation: (body) => request({ method: 'POST', body: JSON.stringify(body) }, '/valuation'),
   post: (event) => request({ method: 'POST', body: JSON.stringify(event) }),
 };
 

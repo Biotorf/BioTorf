@@ -34,6 +34,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from decimal import Decimal
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -53,6 +54,7 @@ import logistics
 import inventory
 import manufacturing_api
 import stock_catalog
+import stock_cost_migration
 import stock_costing
 import stock_migration
 import department_tasks
@@ -1392,7 +1394,19 @@ def logistics_stock_status(conn, doc):
     expected = {kind for kind, material in inventory.RECEIPT_TYPES.items()
                 if any(item.get("material", "") == material for item in doc["items"])}
     active = {kind for kind, entry in receipts.items() if not entry.get("reversedBy")}
-    return {**doc, "receiptStatus": (
+    depleted = []
+    for kind in active:
+        event = receipts[kind]
+        empty_lots = set()
+        for line in event["lines"]:
+            balance = crm.get_record(conn, inventory.BALANCES, inventory._hash(inventory._key(line)))
+            if balance is not None and Decimal(balance["onHand"]) == 0:
+                empty_lots.add((line["sku"], line["lot"]))
+        material = inventory.RECEIPT_TYPES[kind]
+        depleted.extend(index for index, item in enumerate(doc["items"])
+                        if (item.get("material") or "") == material
+                        and (material.upper() if material else item.get("skuId"), item.get("lot")) in empty_lots)
+    return {**doc, "depletedReceiptItems": sorted(depleted), "receiptStatus": (
         "posted" if expected and expected <= active else
         "reversed" if not active and receipts else "pending"
     )}
@@ -1535,6 +1549,25 @@ def inventory_state(warehouse_type: str | None = Query(None, pattern="^(RAW|FINI
                     catalog_item_id: str | None = None):
     with closing(store.connect()) as conn, stock_migration.read_snapshot(conn) as tx:
         return inventory.get_state(tx, warehouse_type=warehouse_type, catalog_item_id=catalog_item_id)
+
+
+@app.post("/api/inventory/valuation")
+def initialize_inventory_valuation(body: dict, request: Request):
+    if request.state.role != "director":
+        raise HTTPException(403, "Включить оценку запасов может генеральный директор.")
+    try:
+        prices, quantities = body.get("prices"), body.get("quantities")
+        if not isinstance(prices, dict) or not isinstance(quantities, dict):
+            raise ValueError("Укажите подтверждённые цены и остатки.")
+        with closing(store.connect()) as conn:
+            report = stock_cost_migration.migrate(conn, prices, apply=True, expected_quantities=quantities)
+            if not report["ready"]:
+                issue = report["issues"][0]
+                raise ValueError(issue if isinstance(issue, str) else issue["issue"])
+            with stock_migration.read_snapshot(conn) as tx:
+                return inventory.get_state(tx)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.get("/api/inventory/movements")
@@ -1960,6 +1993,7 @@ def send_generic_outbox(kind: str, text: str, item: dict) -> tuple[bool | None, 
     secret = channels.get_secret(kind, "secret") or ""
     try:
         import urllib.request
+from decimal import Decimal
         req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json",
                                               **({"X-Webhook-Secret": secret} if secret else {})})

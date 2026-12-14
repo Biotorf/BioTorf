@@ -510,26 +510,13 @@ export const useDbStore = defineStore('db', {
         planned.volume += qty * pack;
         demand.set(item.sku, planned);
       }
-      const plans = [...demand.values()].map((item) => {
-        const sku = this.skuById(item.sku);
-        const norm = Number(sku?.pasteKgPerL);
-        const loss = Number(sku?.lossPct);
-        const component = sku?.components?.find((row) => row.sku === 'PASTE');
-        const plannedPaste = component ? item.qty * Number(component.qty) : item.volume * norm / (1 - loss / 100);
-        const hasLegacyNorm = sku.lossPct != null && sku.lossPct !== '' && norm > 0 && loss >= 0 && loss < 100;
-        const hasNorm = sku?.recipeVersion && Number.isFinite(plannedPaste) && plannedPaste > 0 && (component || hasLegacyNorm);
-        return {
+      const plans = [...demand.values()].map((item) => ({
           id: this.uid('PLAN'), date: order.date,
           sku: item.sku, product: item.name, qty: item.qty, unit: 'шт.',
           plannedVolumeL: Math.round(item.volume * 1000) / 1000,
-          ...(hasNorm ? {
-            recipeVersion: sku.recipeVersion,
-            plannedPasteKg: Number(plannedPaste.toFixed(3)),
-          } : {}),
           status: 'План', orderId: order.id,
           notes: 'Потребность заказа. Перед запуском проверьте остаток готового товара и наличие сырья.',
-        };
-      });
+      }));
       this.data.production.unshift(...plans);
       return plans;
     },

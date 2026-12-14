@@ -43,6 +43,17 @@ class ValuationTest(unittest.TestCase):
         return inventory.post_event(self.conn, {"id": key, "type": "reversal", "reverseOf": event,
                                                "reference": "Тест"}, actor="test", role="warehouse")
 
+    def test_initialize_valuation_requires_matching_opening_quantities(self):
+        self.receipt("P-1", [self.paste("A", 10, qty=4)])
+        self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
+        prices = {"RAW:PASTE": "10"}
+        stale = migration.migrate(self.conn, prices, apply=True, expected_quantities={"RAW:PASTE": "3"})
+        self.assertFalse(stale["ready"])
+        self.assertFalse(inventory.get_state(self.conn)["valuationEnabled"])
+        applied = migration.migrate(self.conn, prices, apply=True, expected_quantities={"RAW:PASTE": "4"})
+        self.assertTrue(applied["ready"])
+        self.assertEqual(self.totals()["PASTE"], ("4", "40", "10"))
+
     def test_receipt_production_shipment_and_reversals(self):
         self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
         self.assertTrue(migration.migrate(self.conn, {}, apply=True)["ready"])

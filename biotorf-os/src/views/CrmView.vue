@@ -6,6 +6,7 @@ import { useUiStore } from '@/stores/ui';
 import { usePermissions } from '@/composables/usePermissions';
 import { useCrmPhotoCovers } from '@/composables/useCrmPhotoCovers';
 import { clientInitials, isPerson, phoneDigits, primaryContact } from '@/data/clientDesk';
+import { SUPPLIER_TYPE } from '@/data/clientDesk';
 import { statusOptions } from '@/data/crmFields';
 import { useFormatters } from '@/composables/useFormatters';
 import BackendBadge from '@/components/ui/BackendBadge.vue';
@@ -64,6 +65,7 @@ const customers = computed(() => {
   const includesQuery = (value) => String(value || '').toLowerCase().includes(query);
   return visibleClients.value.filter((client) => {
     const person = isPerson(client.type);
+    if ((category.value === 'supplier') !== (client.type === SUPPLIER_TYPE)) return false;
     if (category.value === 'person' && !person) return false;
     if (category.value === 'company' && (person || !client.type)) return false;
     if (owner.value && client.owner !== owner.value) return false;
@@ -100,7 +102,7 @@ const createError = ref('');
 const detail = ref({});
 function openCreate() {
   if (!canEditCollection('farms') || creating.value) return;
-  detail.value = { name: '', type: '', phone: '', email: '', region: '', address: '', taxId: '', source: '', notes: '', next: '' };
+  detail.value = { name: '', type: category.value === 'supplier' ? SUPPLIER_TYPE : '', phone: '', email: '', region: '', address: '', taxId: '', source: '', notes: '', next: '' };
   createError.value = '';
   creating.value = true;
 }
@@ -169,12 +171,12 @@ async function createClient() {
         </div>
         <div class="actionbar">
           <BackendBadge collection="farms" />
-          <button v-if="canEditCollection('farms')" class="btn primary" data-tour="client-create" @click="startCreate">＋ Новый клиент</button>
+          <button v-if="canEditCollection('farms')" class="btn primary" data-tour="client-create" @click="startCreate">＋ {{ category === 'supplier' ? 'Новый поставщик' : 'Новый клиент' }}</button>
         </div>
       </header>
 
       <form v-if="creating" class="panel create-client" @submit.prevent="createClient">
-        <h2>Новый клиент</h2>
+        <h2>{{ detail.type === SUPPLIER_TYPE ? 'Новый поставщик' : 'Новый клиент' }}</h2>
         <div class="create-fields">
           <label class="field">Имя или название
             <input v-model="detail.name" required class="input" placeholder="Например, ОсОО «Агро Плюс»" />
@@ -210,9 +212,10 @@ async function createClient() {
         <div class="client-list-tools">
           <input v-model="ui.search" type="search" class="input" aria-label="Поиск клиентов" placeholder="Имя, компания, телефон, e-mail…" />
           <select v-model="category" class="select" aria-label="Фильтр по типу клиента">
-            <option value="all">Все типы</option>
+            <option value="all">Все клиенты</option>
             <option value="company">Компании и хозяйства</option>
             <option value="person">Частные лица</option>
+            <option value="supplier">Поставщики</option>
           </select>
           <select v-model="owner" class="select" aria-label="Менеджер">
             <option value="">Все менеджеры</option>

@@ -13,6 +13,11 @@ const db = useDbStore();
 const trainingActive = inject('trainingActive', ref(false));
 const { canEditCollection } = usePermissions();
 const { day } = useFormatters();
+function batchDate(value) {
+  if (!value) return '';
+  const time = String(value).match(/[T ](\d{2}:\d{2})/)?.[1];
+  return [day(value.slice(0, 10)), time].filter(Boolean).join(' ');
+}
 const rowOpen = ref(null);
 const receiptError = ref('');
 onMounted(async () => {
@@ -57,13 +62,11 @@ const rows = computed(() => source.value.filter((row) => statusFilter.value === 
     <div v-if="rows.length" class="batch-grid">
       <article v-for="row in rows" :key="row.id" class="panel batch">
         <header>
-          <h2>{{ row.product || db.skuById(row.sku)?.name || row.id }}</h2>
+          <h2>{{ db.skuById(row.sku)?.name || row.product || 'Производственная партия' }}</h2>
           <StatusPill :status="row.status" />
         </header>
-        <p class="subtitle">{{ [row.lot || row.batch, row.date ? day(row.date) : '', row.orderId ? 'Под заказ' : ''].filter(Boolean).join(' · ') }}</p>
+        <p class="subtitle">{{ [row.lot || row.batch, batchDate(row.date), row.orderId ? 'Под заказ' : ''].filter(Boolean).join(' · ') }}</p>
         <p v-if="row.qty || row.plannedVolumeL"><strong>План</strong> {{ row.qty ?? '—' }} {{ row.unit || 'шт.' }} <span v-if="row.plannedVolumeL">· {{ row.plannedVolumeL }} л</span></p>
-        <p v-if="row.plannedPasteKg != null"><strong>Паста по рецептуре {{ row.recipeVersion }}</strong> {{ row.plannedPasteKg }} кг</p>
-        <p v-if="row.plannedPowderKg != null"><strong>Порошок по рецептуре {{ row.recipeVersion }}</strong> {{ row.plannedPowderKg }} кг</p>
         <p v-if="row.stockEventId" class="mini">{{ row.stockReversed ? 'Выпуск сторнирован' : 'Проведено · см. журнал склада' }}</p>
         <p v-if="row.materialsCost != null" class="mini">Расход по себестоимости: {{ row.materialsCost }} сом<span v-if="row.unitCost != null"> · {{ row.unitCost }} сом за шт.</span></p>
         <p v-if="row.actualQty != null"><strong>Выпуск</strong> {{ row.actualQty }} {{ row.unit || 'шт.' }} · {{ row.qcStatus || 'Контроль ожидается' }}</p>

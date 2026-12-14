@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { checkApi } from '@/api/commsClient';
 import { usePermissions } from '@/composables/usePermissions';
+import CrmRowModal from '@/components/CrmRowModal.vue';
 import CrmDataTable from '@/components/CrmDataTable.vue';
 import InventoryLedger from '@/components/InventoryLedger.vue';
 import ManualLink from '@/components/ui/ManualLink.vue';
@@ -10,6 +11,7 @@ import { useDbStore } from '@/stores/db';
 const db = useDbStore();
 const { canEdit } = usePermissions();
 const deleting = ref(null);
+const editing = ref(null);
 const deleteError = ref('');
 const deleteNotice = ref('');
 async function removeLegacy(row) {
@@ -45,12 +47,14 @@ const legacyRows = computed(() => (Array.isArray(db.warehouse) ? db.warehouse : 
 
     <p v-if="deleteError" class="note danger-text" role="alert">{{deleteError}}</p>
     <p v-if="deleteNotice" class="note" role="status">{{deleteNotice}}</p>
+    <CrmRowModal v-if="editing" :key="editing.id" inline coll="warehouse" :record="editing" @close="editing = null" />
     <InventoryLedger @legacy-mode="legacyMode = $event">
       <template #legacy>
         <h2>Прежний складской реестр</h2>
-        <p class="mini">Данные CRM и локальной копии доступны только для справки. Остатки складского журнала здесь не отображаются.</p>
+        <p class="mini">Правки в прежнем реестре сохраняются отдельно от складского журнала.</p>
         <CrmDataTable v-if="legacyRows.length" coll="warehouse" :rows="legacyRows">
           <template v-if="canEdit('warehouse')" #actions="{row}">
+            <button type="button" class="btn slim ghost" :disabled="!!deleting" @click="editing = row">Изменить</button>
             <button type="button" class="btn slim ghost danger-text" :disabled="!!deleting" @click="removeLegacy(row)">
               {{deleting === row.id ? 'Удаляем…' : 'Удалить'}}
             </button>
@@ -65,6 +69,7 @@ const legacyRows = computed(() => (Array.isArray(db.warehouse) ? db.warehouse : 
       <p class="mini">Эти строки не участвуют в остатках журнала. Для переноса сверьте партии и внесите начальные остатки.</p>
       <CrmDataTable coll="warehouse" :rows="legacyRows">
           <template v-if="canEdit('warehouse')" #actions="{row}">
+            <button type="button" class="btn slim ghost" :disabled="!!deleting" @click="editing = row">Изменить</button>
             <button type="button" class="btn slim ghost danger-text" :disabled="!!deleting" @click="removeLegacy(row)">
               {{deleting === row.id ? 'Удаляем…' : 'Удалить'}}
             </button>

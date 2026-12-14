@@ -13,7 +13,7 @@ import stock_costing as costing
 import stock_migration as stock
 
 
-def migrate(conn, prices, *, apply=False):
+def migrate(conn, prices, *, apply=False, expected_quantities=None):
     if not isinstance(prices, dict):
         raise ValueError("Ожидается объект с ценой по ключу RAW:<артикул> или FINISHED:<артикул>.")
     with (crm.write_transaction(conn) if apply else stock.read_snapshot(conn)) as tx:
@@ -33,6 +33,12 @@ def migrate(conn, prices, *, apply=False):
                 if qty != expected.get(key, 0) or not value.is_finite() or value < 0 or (not qty and value != 0):
                     issues.append({"key": key, "issue": "Количество или стоимость расходятся с оценкой склада."})
             return {"version": costing.VERSION, "ready": not issues, "alreadyApplied": True, "issues": issues}
+        if expected_quantities is not None:
+            current = {costing.value_id(row["catalogItemId"], row["warehouseType"]): row["onHand"]
+                       for row in totals if Decimal(row["onHand"]) > 0}
+            if current != expected_quantities:
+                return {"version": costing.VERSION, "ready": False,
+                        "issues": ["Остатки изменились. Обновите склад и повторите сверку."]}
         rows, issues = [], []
         keys = set()
         for total in totals:

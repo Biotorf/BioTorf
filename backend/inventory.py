@@ -128,6 +128,7 @@ def get_state(conn, event: dict | None = None, *, warehouse_type=None, catalog_i
     import stock_costing
     stock_costing.decorate_totals(conn, data["totals"])
     data["valuationEnabled"] = stock_costing.enabled(conn)
+    data["valuationCanInitialize"] = stock_migration._marker(conn) is not None
     if event:
         data["event"] = _clean(event)
     return data
@@ -683,7 +684,7 @@ def _post_event(tx, event, *, actor):
         _validate_event(tx, event, record)
         if record:
             event["sourceSnapshot"] = {
-                key: record[key] for key in ("number", "date", "status") if record.get(key)
+                key: record[key] for key in ("number", "date", "status", "lot") if record.get(key)
             }
         prepared = event["lines"]
 

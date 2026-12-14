@@ -13,7 +13,7 @@ const props = defineProps({
 });
 const db = useDbStore();
 const { canEditCollection } = usePermissions();
-const fields = computed(() => props.columns || crmFields(props.coll, props.rows));
+const fields = computed(() => props.columns || crmFields(props.coll, props.rows).filter((key) => key !== 'id'));
 const dictionaryColumns = computed(() => {
   if (!canEditCollection(props.coll)) return {};
   return Object.fromEntries(fields.value.map((field) => [field, crmDictionaryKey(props.coll, field)])
@@ -70,7 +70,16 @@ function display(row, key) {
   if (props.coll === 'logistics' && key === 'kind' && LOGISTICS_KINDS[value]) return LOGISTICS_KINDS[value];
   const target = REF_FIELD[key] || (key === 'refId' ? REF_KINDS[row.refKind] : null);
   const linked = target && db.data[target]?.find((item) => String(item.id) === String(value));
-  if (linked) return crmTitle(linked) + ' · ' + linked.id;
+  if (linked) return crmTitle(linked);
+  if (key === 'items' && Array.isArray(value)) {
+    return value.map((item) => db.skuById(item.sku || item.skuId)?.name || item.name)
+      .filter(Boolean).join(', ') || '—';
+  }
+  if (target && value) return '—';
+  if (key === 'date' && props.coll === 'production' && typeof value === 'string') {
+    const parts = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(value);
+    if (parts) return [`${parts[3]}.${parts[2]}.${parts[1]}`, parts[4]].filter(Boolean).join(' ');
+  }
   return crmDisplayValue(value);
 }
 </script>

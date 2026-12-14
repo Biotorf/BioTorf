@@ -87,8 +87,11 @@ const stats = computed(() => ({
 const statusOptions = computed(() =>
   ['Все', ...Array.from(new Set(docs.value.map((d) => d.status)))]);
 
-const itemsSummary = (d) => {
-  const names = (d.items || []).map((it) => it.name).filter(Boolean);
+const itemsSummary = (d, currentOnly = false) => {
+  const hidden = currentOnly && d.kind === 'supply' ? new Set(d.depletedReceiptItems || []) : new Set();
+  const names = [...new Set((d.items || []).filter((_, index) => !hidden.has(index))
+    .map((item) => db.skuById(item.skuId)?.name || item.name).filter(Boolean))];
+  if (hidden.size && !names.length) return 'Партии израсходованы';
   if (!names.length) return '—';
   return names.length <= 2 ? names.join(', ') : `${names[0]} +${names.length - 1} поз.`;
 };
@@ -231,11 +234,11 @@ function canPostDispatch(doc) {
     <div v-if="filtered.length" class="logistics-grid">
       <article v-for="doc in filtered" :key="doc.id" class="panel logistics-card">
         <header>
-          <h2>{{ doc.number }}</h2>
+          <h2>{{ doc.kind === 'supply' ? 'Поставка' : 'Отгрузка' }} № {{ doc.number }}</h2>
           <StatusPill :status="doc.status" />
         </header>
         <p class="subtitle">{{ [doc.party, doc.date, doc.warehouse].filter(Boolean).join(' · ') }}</p>
-        <p>{{ itemsSummary(doc) }}</p>
+        <p>{{ itemsSummary(doc, true) }}</p>
         <div class="actionbar">
           <button class="btn slim" @click="openEditor(doc)">Открыть документ</button>
           <span v-if="doc.kind === 'supply' && doc.status === 'Принят' && doc.receiptStatus" class="mini">{{ receiptLabels[doc.receiptStatus] }}</span>

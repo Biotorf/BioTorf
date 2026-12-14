@@ -58,6 +58,13 @@ const filtered = computed(() => {
     label.toLocaleLowerCase('ru').includes(term) || key.toLocaleLowerCase('ru').includes(term)) : options.value;
 });
 
+const renderedOptions = computed(() => {
+  if (!showSearch.value || filtered.value.length <= 100) return filtered.value;
+  const first = filtered.value.slice(0, 100);
+  const current = options.value.find(({ key }) => key === selected.value);
+  return current && !first.includes(current) ? [current, ...first] : first;
+});
+
 function choose(value) {
   emit('update:modelValue', value);
   emit('change', value);
@@ -113,7 +120,7 @@ async function saveOption() {
       <select :id="controlId" ref="selectControl" class="input select" :value="selected" :aria-label="label"
         :required="required" :disabled="disabled || saving" @change="onSelect">
         <option value="">{{ placeholder }}</option>
-        <option v-for="option in filtered" :key="option.key" :value="option.key">{{ option.label }}</option>
+        <option v-for="option in renderedOptions" :key="option.key" :value="option.key">{{ option.label }}</option>
       </select>
       <button v-if="allowEdit && selected" class="btn slim" type="button" :disabled="disabled || saving"
         :aria-label="`Изменить · ${label}`" @click="emit('edit-request')">Изменить</button>
@@ -121,6 +128,9 @@ async function saveOption() {
         :aria-label="`${listKey ? 'Добавить значение' : 'Создать запись'} · ${label}`"
         :aria-expanded="listKey ? adding : undefined" :title="listKey ? 'Добавить значение в справочник' : 'Создать связанную запись'"
         @click="toggleAdd">＋</button>
+    </div>
+    <div v-if="filtered.length > renderedOptions.length" class="select-help" role="status">
+      Показаны первые 100 из {{ filtered.length }}. Уточните поиск.
     </div>
     <div v-if="query.trim() && !filtered.some(({ key }) => key !== selected)" class="select-help" role="status">
       Нет совпадений

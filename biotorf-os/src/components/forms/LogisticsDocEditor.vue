@@ -1,4 +1,5 @@
 <script setup>
+import { SUPPLIER_TYPE } from '@/data/clientDesk';
 import { FINISHED_WAREHOUSE, isFinished, PASTE, RAW_WAREHOUSE, rawCatalog, stockUnit } from '@/data/stockCatalog';
 // Редактор поставок и отгрузок.
 // Таблица позиций редактируется прямо в ячейках — как в Excel:
@@ -86,7 +87,7 @@ const destination = computed(() => isDispatch.value || receiptStockLocked.value 
 const editorTitle = computed(() => isNew.value
   ? (isDispatch.value ? 'Новая отгрузка' : 'Поступление сырья')
   : `Документ ${isDispatch.value ? 'отгрузки' : 'поставки'} ${form.number}`);
-const customers = computed(() => db.farms.filter(canSeeFarm).map((farm) => ({ value: farm.id, label: farm.name || farm.id })));
+const customers = computed(() => db.farms.filter((farm) => farm.type !== SUPPLIER_TYPE && canSeeFarm(farm)).map((farm) => ({ value: farm.id, label: farm.name || farm.id })));
 const orders = computed(() => db.orders.filter((order) => {
   const farm = db.farmById(order.farmId);
   return (!farm || canSeeFarm(farm)) && (!form.farmId || !order.farmId || order.farmId === form.farmId);
@@ -95,13 +96,16 @@ const orders = computed(() => db.orders.filter((order) => {
   label: [order.number || order.num || order.id, db.farmById(order.farmId)?.name].filter(Boolean).join(' · '),
 })));
 const warehouses = [FINISHED_WAREHOUSE];
-const suppliers = computed(() => logisticsOptions('party', 'supply'));
+const suppliers = computed(() => [...new Set([
+  ...db.farms.filter((farm) => farm.type === SUPPLIER_TYPE && canSeeFarm(farm)).map((farm) => farm.name).filter(Boolean),
+  ...logisticsOptions('party', 'supply'),
+])]);
 const vehicles = computed(() => logisticsOptions('vehicle'));
 const drivers = computed(() => logisticsOptions('driver'));
 const receiptProducts = computed(() => rawCatalog(db.skus).filter((sku) => !sku.archived));
 const products = computed(() => (isDispatch.value ? db.skus.filter(isFinished) : receiptProducts.value).map((sku) => ({
   value: sku.id,
-  label: [sku.name || sku.id, isDispatch.value && sku.pack ? `${sku.pack} л` : stockUnit(sku), sku.id].join(' · '),
+  label: sku.name || sku.id,
 })));
 const findReceiptProduct = (id) => receiptProducts.value.find((sku) => String(sku.id) === String(id));
 const itemMaterial = (item) => isDispatch.value || receiptStockLocked.value
@@ -438,7 +442,7 @@ function exportCsv() {
       <table class="table items-table">
         <thead>
           <tr>
-            <th style="width:26%">{{ isDispatch ? label('skuId') : 'Сырьё из каталога' }}</th>
+            <th style="width:26%">{{ 'Товар' }}</th>
             <th style="width:10%" class="right-h">{{ label('qty') }}</th>
             <th style="width:9%">{{ label('unit') }}</th>
             <th style="width:13%" class="right-h">{{ label('price') }}</th>
@@ -451,10 +455,10 @@ function exportCsv() {
           <tr v-for="(it, i) in form.items" :key="it.key">
             <td>
               <CrmSelectField v-if="!receiptStockLocked" v-model="it.skuId"
-                :label="isDispatch ? label('skuId') : 'Сырьё из каталога'" :options="products"
+                :label="'Товар'" :options="products"
                 hide-label searchable :required="!isDispatch"
                 :placeholder="isDispatch ? '— свободная позиция —' : 'Выберите сырьё'" @change="onSku(it, $event)" />
-              <input v-model="it.name" :readonly="!isDispatch" class="input slim-in" style="margin-top:4px"
+              <input v-if="receiptStockLocked || !it.skuId" v-model="it.name" :readonly="!isDispatch" class="input slim-in" style="margin-top:4px"
                 aria-label="Наименование" placeholder="Наименование">
               <label v-if="!isDispatch">Партия поставщика
                 <input v-model.trim="it.lot" :readonly="receiptStockLocked" class="input slim-in" maxlength="100" />

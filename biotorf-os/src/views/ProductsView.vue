@@ -15,13 +15,14 @@ const { money } = useFormatters();
 const filter = ref('');
 const category = ref(FINISHED);
 const rawCategory = ref('');
+const recipeTab = 'recipes';
 const allRaw = computed(() => rawCatalog(db.skus));
 const editor = ref(null);
 const page = ref(1);
 const pageSize = 24;
 const visible = computed(() => {
   const query = filter.value.trim().toLowerCase();
-  const rows = category.value === FINISHED ? db.skus.filter(isFinished) : allRaw.value;
+  const rows = category.value === RAW ? allRaw.value : db.skus.filter(isFinished);
   return rows.filter((row) =>
     (category.value !== RAW || !rawCategory.value || isPackaging(row) === (rawCategory.value === 'packaging')) &&
     (!query || [row.name, row.id, row.line].join(' ').toLowerCase().includes(query)));
@@ -65,13 +66,13 @@ function openPhotosForNewProduct(record) {
         <h1 data-tour="products-view">Каталог товаров</h1>
         <p class="subtitle">Сырьё и упаковка для производства, готовая продукция для продаж.</p>
       </div>
-      <button v-if="canEditCollection('skus')" class="btn primary" data-tour="product-create" @click="openNewProduct">Добавить товар</button>
+      <button v-if="category !== recipeTab && canEditCollection('skus')" class="btn primary" data-tour="product-create" @click="openNewProduct">Добавить товар</button>
     </div>
     <CrmRowModal
       v-if="editor"
       inline
       :key="editor.record?.id || 'new'"
-      coll="skus"
+      coll="skus" :recipe-only="Boolean(editor.recipe)"
       :record="editor.record" :initial-values="editor.initial || {}"
       @saved="openPhotosForNewProduct"
       @close="editor = null"
@@ -90,6 +91,7 @@ function openPhotosForNewProduct(record) {
       <div class="actionbar" role="group" aria-label="Раздел каталога">
       <button v-for="(label, key) in stockTypes" :key="key" type="button" class="btn slim"
         :class="{ primary: category === key }" :aria-pressed="category === key" @click="category = key">{{ label }}</button>
+      <button type="button" class="btn slim" :class="{ primary: category === recipeTab }" :aria-pressed="category === recipeTab" @click="category = recipeTab">Рецептуры</button>
       </div>
       <label v-if="category === RAW">
         <span class="sr-only">Категория сырья</span>
@@ -117,17 +119,17 @@ function openPhotosForNewProduct(record) {
               <span v-if="isPackaging(row)" class="pill">Тара и упаковка</span>
               <span v-else-if="row.line" class="pill">{{ row.line }}</span>
             </div>
-            <p class="subtitle">{{ [row.id, isFinished(row) && row.pack ? row.pack + ' л' : stockUnit(row), row.price != null && row.price !== '' ? money(row.price) : ''].filter(Boolean).join(' · ') }}</p>
+            <p class="subtitle">{{ [isFinished(row) && row.pack ? row.pack + ' л' : stockUnit(row), row.price != null && row.price !== '' ? money(row.price) : ''].filter(Boolean).join(' · ') }}</p>
           </div>
         </header>
-        <p v-if="row.components?.length">Рецептура {{ row.recipeVersion }} · компонентов {{ row.components.length }}</p>
-        <p v-else-if="row.recipeVersion && row.pasteKgPerL > 0">
-          Рецептура {{ row.recipeVersion }} · {{ row.pasteKgPerL }} кг пасты на 1 л · потери {{ row.lossPct }}%
-        </p>
+        <ul v-if="row.components?.length" class="mini">
+          <li v-for="component in row.components" :key="component.sku">{{ db.skuById(component.sku)?.name || (component.sku === PASTE.id ? PASTE.name : 'Компонент') }} · {{ component.qty }} {{ stockUnit(component.sku === PASTE.id ? PASTE : db.skuById(component.sku)) }}</li>
+        </ul>
         <p v-else-if="isFinished(row)" class="subtitle">Рецептура ещё не задана.</p>
         <div class="actionbar">
           <a v-if="row.id !== PASTE.id" class="btn slim" :href="productPhotos(row.id)" data-tour="product-photos">Фото</a>
-          <button v-if="row.id !== PASTE.id && canEditCollection('skus')" class="btn slim ghost" @click="editor = { record: row }">Изменить</button>
+          <button v-if="category !== recipeTab && row.id !== PASTE.id && canEditCollection('skus')" class="btn slim ghost" @click="editor = { record: row }">Изменить</button>
+          <button v-if="isFinished(row) && canEditCollection('skus')" class="btn slim ghost" @click="editor = { record: row, recipe: true }">{{ row.components?.length ? 'Изменить рецептуру' : 'Задать рецептуру' }}</button>
         </div>
       </article>
     </div>

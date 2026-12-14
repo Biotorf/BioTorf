@@ -42,11 +42,11 @@ export const FIELD_RU = {
   status: 'Статус', next: 'Следующее действие', notes: 'Заметки', type: 'Тип',
   crop: 'Культура', area: 'Площадь', title: 'Название / тема', farmId: 'Клиент',
   stage: 'Этап', volumeL: 'Объём, л', amount: 'Сумма', number: 'Номер', dealId: 'Сделка (ID)',
-  date: 'Дата', orderId: 'Заказ (ID)', invoiceId: 'Счёт (ID)', paid: 'Оплачен (да/нет)',
+  date: 'Дата', orderId: 'Заказ', invoiceId: 'Счёт', paid: 'Оплачен (да/нет)',
   method: 'Способ оплаты', comment: 'Комментарий', transport: 'Транспорт', driver: 'Водитель',
   plate: 'Гос. номер', route: 'Маршрут', due: 'Срок', priority: 'Приоритет',
   refKind: 'Связь · тип', refId: 'Связь · ID', role: 'Должность', email: 'E-mail',
-  primary: 'Основной контакт', sku: 'Артикул (SKU)', category: 'Категория', unit: 'Ед. изм.',
+  primary: 'Основной контакт', sku: 'Товар', category: 'Категория', unit: 'Ед. изм.',
   price: 'Цена', stock: 'Остаток', batch: 'Партия', qty: 'Количество', location: 'Локация',
   expiry: 'Срок годности', product: 'Продукт', shift: 'Смена', operator: 'Оператор',
   startDate: 'Начало', endDate: 'Окончание', result: 'Результат', leadId: 'Лид (ID)',
@@ -61,7 +61,7 @@ export const FIELD_RU = {
   ts: 'Дата и время', dose: 'Дозировка', qualification: 'Квалификация', history: 'История',
   party: 'Контрагент', base: 'Основание', act: 'Акт', createdAt: 'Создано',
   caption: 'Текст публикации', caseApproved: 'Кейс утверждён', public: 'Публичный материал', version: 'Версия',
-  packs: 'Количество', skuId: 'Артикул (SKU)', sum: 'Сумма', liters: 'Объём, л',
+  packs: 'Количество', skuId: 'Товар', sum: 'Сумма', liters: 'Объём, л',
   scheduledDate: 'Дата публикации', link: 'Ссылка', whatsapp: 'WhatsApp', telegram: 'Telegram',
   plannedVolumeL: 'План выпуска, л', supplyId: 'Поставка сырья', inputLot: 'Партия сырья',
   actualQty: 'Фактический выпуск', qcStatus: 'Контроль качества', pasteUsedKg: 'Расход пасты, кг', powderUsedKg: 'Расход порошка, кг',
@@ -108,7 +108,13 @@ export function crmFields(coll, records) {
   const keys = new Set(SCHEMAS[coll] || ['id']);
   for (const record of records) Object.keys(record).forEach((key) => keys.add(key));
   const aliases = Object.values(legacyFields[coll] || {});
-  return [...keys].filter((key) => !key.startsWith('_') && !aliases.includes(key));
+  const hidden = {
+    skus: ['recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'stockType', 'stock'],
+    production: ['recipeVersion', 'plannedPasteKg', 'plannedPowderKg', 'powderUsedKg', 'pasteUsedKg',
+      'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'supplyId'],
+    logistics: ['receiptStatus', 'depletedReceiptItems', 'stockEventId', 'receiptModel'],
+  };
+  return [...keys].filter((key) => !key.startsWith('_') && !aliases.includes(key) && !hidden[coll]?.includes(key));
 }
 
 export function crmValue(coll, record, key) {

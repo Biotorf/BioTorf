@@ -6,9 +6,11 @@ import { logisticsApi } from '@/api/logisticsClient';
 import { inventoryApi, listStockMovements } from '@/api/inventoryClient';
 import { usePermissions } from '@/composables/usePermissions';
 import { crmTitle } from '@/data/crmFields';
+import { useUiStore } from '@/stores/ui';
 import { useDbStore } from '@/stores/db';
 
 const db = useDbStore();
+const ui = useUiStore();
 const { canEdit } = usePermissions();
 const emit = defineEmits(['legacy-mode']);
 const labels = {
@@ -50,6 +52,33 @@ const inventoryTypes = computed(() => {
 const balances = ref([]);
 const totals = ref([]);
 const valuationEnabled = ref(false);
+const valuationCanInitialize = ref(false);
+const valuationDraft = ref(null);
+const valuationError = ref('');
+const valuationKey = (row) => row.warehouseType + ':' + row.catalogItemId;
+
+function startValuation() {
+  valuationError.value = '';
+  valuationDraft.value = totals.value.filter((row) => Number(row.onHand) > 0).map((row) => ({ ...row, price: '' }));
+}
+
+async function initializeValuation() {
+  if (saving.value || !valuationDraft.value) return;
+  saving.value = true;
+  valuationError.value = '';
+  const rows = valuationDraft.value;
+  try {
+    accept(await inventoryApi.initializeValuation({
+      prices: Object.fromEntries(rows.map((row) => [valuationKey(row), row.price])),
+      quantities: Object.fromEntries(rows.map((row) => [valuationKey(row), row.onHand])),
+    }));
+    valuationDraft.value = null;
+  } catch (error) {
+    valuationError.value = error.message;
+  } finally {
+    saving.value = false;
+  }
+}
 const logisticsDocuments = ref([]);
 const events = ref([]);
 const query = ref('');
@@ -71,7 +100,7 @@ const removeReason = ref(null);
 const eventLabel = (event) => event.clearBalance ? 'Списание остатка партии' : (labels[event.type] || event.type);
 const ready = ref(false);
 const unavailable = ref(false);
-const canPost = computed(() => ready.value && !unavailable.value && !loading.value && !error.value);
+const canPost = computed(() => ready.value && !unavailable.value && !loading.value && !error.value && !valuationDraft.value);
 let lastSubmission = null;
 let nextLineKey = 0;
 const lotListId = useId();
@@ -173,6 +202,7 @@ function accept(data) {
   balances.value = data.balances;
   totals.value = Array.isArray(data.totals) ? data.totals : [];
   valuationEnabled.value = Boolean(data.valuationEnabled);
+  valuationCanInitialize.value = Boolean(data.valuationCanInitialize);
   events.value = data.events;
   nextMovementOffset.value = Number.isInteger(data.nextMovementOffset)
     ? data.nextMovementOffset : (data.events.length === 150 ? data.events.length : null);
@@ -302,6 +332,12 @@ async function showRemoveBalance(row) {
   await nextTick();
   removeReason.value?.focus();
 }
+function showAdjustBalance(row) {
+  if (!canPost.value || !canEdit('warehouse') || form.value) return;
+  showForm('adjustment');
+  form.value.adjustBalance = row;
+  form.value.lines = [{ ...line(row.sku, row.warehouse, row.lot), unit: row.unit }];
+}
 function showReverse(event) {
   if (!canPost.value || !canEdit('warehouse') || busyWarehouses.size || event.reversedBy || event.type === 'reversal') return;
   formError.value = '';
@@ -338,7 +374,7 @@ function toPayload() {
     throw new Error('Свяжите операцию с документом или укажите основание.');
   }
   const lines = draft.lines.map((row, index) => {
-    const amount = row.qty.trim().replace(',', '.');
+    const amount = String(row.qty).trim().replace(',', '.');
     const unit = row.unit || unitFor(row.sku);
     const quantity = Number(amount);
     if (!row.sku || !row.lot.trim() || !row.warehouse.trim() || !/^-?\d+(\.\d{1,4})?$/.test(amount)
@@ -406,6 +442,14 @@ async function loadPreviousMovements() {
 function recordLink(table, id) {
   return '#/registry?' + new URLSearchParams({ table, id });
 }
+function sourceNumber(event) {
+  const source = event.source;
+  if (!source) return '—';
+  const record = source.collection === 'logistics'
+    ? logisticsDocuments.value.find((doc) => doc.id === source.id)
+    : db.data[source.collection]?.find((row) => row.id === source.id);
+  return event.sourceSnapshot?.number || event.sourceSnapshot?.lot || record?.number || record?.num || record?.lot || 'Без номера';
+}
 function effectsText(row) {
   const changes = [];
   if (Number(row.stockChange)) changes.push(`Наличие ${signedNumber.format(Number(row.stockChange))} ${row.unit}`);
@@ -445,6 +489,28 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
       <p class="note" role="status">На сервере пока недоступен складской журнал. Ниже можно посмотреть прежний реестр. После обновления сервера нажмите «Обновить».</p>
       <slot name="legacy" />
     </section>
+    <details v-if="ready && !valuationEnabled && tab === 'balances'" class="note">
+      <summary>Оценка запасов пока не включена</summary>
+      <p v-if="!valuationCanInitialize">Сначала выполните перенос остатков на типизированные склады.</p>
+      <template v-else>
+        <p>Для запуска расчёта подтвердите среднюю себестоимость текущих остатков. Новые движения будут менять оценку автоматически.</p>
+        <button v-if="ui.role === 'director' && !valuationDraft" type="button" class="btn slim" :disabled="saving || !!form" @click="startValuation">Настроить оценку</button>
+        <form v-if="valuationDraft" @submit.prevent="initializeValuation">
+          <fieldset :disabled="saving">
+            <label v-for="row in valuationDraft" :key="valuationKey(row)" class="valuation-row">
+              {{ labelSku(row.catalogItemId) }} · {{ row.warehouseType === RAW ? 'Склад сырья' : 'Склад ГП' }}
+              · {{ qty(row.onHand) }} {{ stockUnit({ unit: row.stockUnit }) }}
+              <input v-model="row.price" class="input" type="number" step="0.0001" min="0" required aria-label="Подтверждённая цена за единицу, сом" />
+            </label>
+            <p v-if="valuationError" class="danger-text" role="alert">{{ valuationError }}</p>
+            <div class="actionbar">
+              <button type="submit" class="btn primary slim">Подтвердить цены и включить оценку</button>
+              <button type="button" class="btn slim ghost" @click="valuationDraft = null">Отмена</button>
+            </div>
+          </fieldset>
+        </form>
+      </template>
+    </details>
     <form v-if="ready && form" class="panel operation" @submit.prevent="submit">
       <h2>{{ form.removeBalance ? 'Удаление остатка партии' : form.reverseOf ? 'Сторно складской операции' : 'Новая складская операция' }}</h2>
       <fieldset :disabled="saving">
@@ -454,7 +520,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
           {{ labelSku(form.removeBalance.sku) }} · {{ form.removeBalance.lot }} · {{ form.removeBalance.warehouse }}
         </p>
         <div class="operation-fields">
-          <label v-if="!form.reverseOf && !form.removeBalance">Вид операции
+          <label v-if="!form.reverseOf && !form.removeBalance && !form.adjustBalance">Вид операции
             <select v-model="form.type" class="select" :disabled="busyWarehouses.size > 0" @change="changeType">
               <option v-for="type in inventoryTypes" :key="type" :value="type">{{ labels[type] }}</option>
             </select>
@@ -480,16 +546,17 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
           <p v-if="form.type === 'production'" class="mini">Укажите расход сырья и фактический выпуск по партиям. При отклонении контроля качества укажите расход сырья.</p>
           <p v-if="form.type === 'adjustment'" class="mini">Укажите разницу между фактическим и учётным остатком. Уменьшение записывается со знаком минус.</p>
           <div v-for="(row, index) in form.lines" :key="row.key" class="movement-line">
-            <CrmSelectField v-model="row.sku" class="field" label="Товар"
-              :options="skuOptions(form.type).map((sku) => ({ value: sku, label: `${labelSku(sku)} · ${sku}` }))"
+            <div v-if="form.adjustBalance">{{ labelSku(row.sku) }} · {{ row.lot }} · {{ row.warehouse }}</div>
+            <CrmSelectField v-else v-model="row.sku" class="field" label="Товар"
+              :options="skuOptions(form.type).map((sku) => ({ value: sku, label: labelSku(sku) }))"
               required searchable placeholder="Выберите товар" />
-            <label>Партия <input v-model="row.lot" class="input" :list="lotListId" required maxlength="100" /></label>
-            <CrmSelectField v-model="row.warehouse" class="field" label="Склад" :options="knownWarehouses"
+            <label v-if="!form.adjustBalance">Партия <input v-model="row.lot" class="input" :list="lotListId" required maxlength="100" /></label>
+            <CrmSelectField v-if="!form.adjustBalance" v-model="row.warehouse" class="field" label="Склад" :options="knownWarehouses"
               required searchable placeholder="Выберите склад" @busy-change="setWarehouseBusy(row, $event)" />
             <label>Количество{{ row.sku ? ', ' + unitFor(row.sku) : '' }}
               <input v-model="row.qty" class="input" inputmode="decimal" required maxlength="24" />
             </label>
-            <label v-if="valuationEnabled && ['opening', 'adjustment', 'return'].includes(form.type) && Number(row.qty.replace(',', '.')) > 0">
+            <label v-if="valuationEnabled && ['opening', 'adjustment', 'return'].includes(form.type) && Number(String(row.qty).replace(',', '.')) > 0">
               Себестоимость единицы, сом
               <input v-model="row.unitCost" type="number" min="0" step="0.0001" class="input" :required="form.type !== 'return'" />
             </label>
@@ -497,7 +564,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
               :aria-label="'Удалить строку ' + (index + 1)" @click="form.lines.splice(index, 1)">✕</button>
           </div>
           <datalist :id="lotListId"><option v-for="lot in knownLots" :key="lot" :value="lot" /></datalist>
-          <button type="button" class="btn slim ghost" @click="form.lines.push(line(receiptSku(form.type) || '', form.lines.at(-1)?.warehouse))">＋ Строка</button>
+          <button v-if="!form.adjustBalance" type="button" class="btn slim ghost" @click="form.lines.push(line(receiptSku(form.type) || '', form.lines.at(-1)?.warehouse))">＋ Строка</button>
         </template>
 
         <p v-if="formError" class="danger-text" role="alert">{{ formError }}</p>
@@ -515,11 +582,11 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
       </div>
       <div v-if="tab === 'balances'" class="table-wrap">
         <table class="table">
-          <thead><tr><th>Товар</th><th>Ед.</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Ср. себестоимость, сом</th><th>Стоимость остатка, сом</th><th>Партии</th></tr></thead>
+          <thead><tr><th>Товар</th><th>Ед.</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Себест.<br>сом/ед.</th><th>Стоимость<br>остатка, сом</th><th>Партии</th></tr></thead>
           <tbody>
             <template v-for="group in visibleGroups" :key="group.key">
               <tr>
-                <td><b>{{ labelSku(group.sku) }}</b><div class="mini">{{ group.sku }}</div></td>
+                <td><b>{{ labelSku(group.sku) }}</b></td>
                 <td>{{ group.unit }}</td>
                 <td>{{ qty(group.onHand) }}</td><td>{{ qty(group.reserved) }}</td><td><b>{{ qty(group.available) }}</b></td>
                 <td>{{ qty(group.avgCost) }}</td><td>{{ qty(group.stockValue) }}</td>
@@ -543,6 +610,8 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
                         <td>{{ qty(row.available) }}</td>
                         <td class="actionbar">
                           <button type="button" class="btn slim" @click="openBalanceHistory(row)">Движения партии</button>
+                          <button v-if="canEdit('warehouse')" type="button" class="btn slim ghost"
+                            :disabled="!canPost || !!form" @click="showAdjustBalance(row)">Скорректировать</button>
                           <button v-if="canEdit('warehouse')" type="button" class="btn slim ghost danger-text"
                             :disabled="!canPost || !!form || Number(row.reserved) > 0"
                             @click="showRemoveBalance(row)">Удалить</button>
@@ -582,11 +651,11 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
                 <div v-for="(row, index) in event.lines" :key="index">
                   {{ labelSku(row.sku) }} · {{ row.lot }} · {{ row.warehouse }} · {{ effectsText(row) }}
                 </div>
-                <small v-if="event.reverseOf">Сторно операции {{ event.reverseOf }}</small>
+                <small v-if="event.reverseOf">Сторно операции</small>
               </td>
               <td class="ledger-lines">
-                <a v-if="event.source && sourceTables[event.source.collection]" :href="recordLink(event.source.collection, event.source.id)">{{ sourceTables[event.source.collection] }} · {{ event.sourceSnapshot?.number || event.source.id }}</a>
-                <div v-if="event.orderId && event.source?.collection !== 'orders'"><a :href="recordLink('orders', event.orderId)">Заказ · {{ event.orderId }}</a></div>
+                <a v-if="event.source && sourceTables[event.source.collection]" :href="recordLink(event.source.collection, event.source.id)">{{ sourceTables[event.source.collection] }}<br>{{ sourceNumber(event) }}</a>
+                <div v-if="event.orderId && event.source?.collection !== 'orders'"><a :href="recordLink('orders', event.orderId)">Заказ · {{ db.orderById(event.orderId)?.number || db.orderById(event.orderId)?.num || 'Без номера' }}</a></div>
                 <div v-if="event.reference">{{ event.reference }}</div>
               </td>
               <td>{{ event.createdBy || '—' }}</td>
@@ -616,6 +685,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
 .operation-footer { justify-content: flex-start; margin-top: 6px; }
 .inventory-filter { margin: 12px 0; }
 .prefill { justify-self: start; }
+.valuation-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-block: 8px; }
 .lot-details { padding: 0 8px 8px 24px; }
 .unmapped-lots { margin: 12px 0; }
 .inventory-filter input { max-width: 340px; }
