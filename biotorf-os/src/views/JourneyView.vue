@@ -140,7 +140,10 @@ function run(action) {
   }
 }
 
-function saveEditor() {
+const savingEditor = ref(false);
+async function saveEditor() {
+  if (savingEditor.value) return;
+  const savedEditor = editor.value;
   const id = journey.value?.id;
   const value = { ...form.value };
   const save = {
@@ -177,7 +180,16 @@ function saveEditor() {
     received: () => db.confirmShipmentReceived(shipment.value.id, value),
     followup: () => db.setJourneyNext(id, value),
   };
-  if (run(save[editor.value])) closeEditor();
+  savingEditor.value = true;
+  error.value = '';
+  feedback.value = '';
+  try {
+    if (await save[savedEditor]() && editor.value === savedEditor) closeEditor();
+  } catch (e) {
+    error.value = e.message || 'Не удалось сохранить изменения.';
+  } finally {
+    savingEditor.value = false;
+  }
 }
 function isAgroType(type) { return type === 'Агропроизводитель'; }
 
@@ -392,7 +404,7 @@ function skuChanged(line) {
           </div>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>
           <div class="actionbar form-actions">
-            <button type="submit" class="btn primary">{{ editor === 'quote' ? 'Сохранить черновик' : 'Сохранить' }}</button>
+            <button type="submit" class="btn primary" :disabled="savingEditor">{{ editor === 'quote' ? 'Сохранить черновик' : 'Сохранить' }}</button>
             <button type="button" class="btn ghost" @click="closeEditor">Отмена</button>
           </div>
         </form>

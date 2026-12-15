@@ -198,6 +198,19 @@ def _next_card_number(tx, coll):
     return number
 
 
+def next_record_id(tx, coll, reserved=()):
+    """Allocate numeric product and client IDs under the CRM write lock."""
+    key = "id:" + coll
+    sequence = get_record(tx, NUMBER_SEQUENCES, key)
+    number = (sequence or {}).get("last", 0)
+    while True:
+        number += 1
+        rid = str(number)
+        if rid not in reserved and not get_record(tx, coll, rid) and not get_record(tx, _DELETED_PREFIX + coll, rid):
+            _write(tx, NUMBER_SEQUENCES, {"last": number}, key)
+            return rid
+
+
 def backfill_card_numbers(conn):
     with write_transaction(conn) as tx:
         for coll in NUMBERED_COLLECTIONS:
@@ -279,9 +292,11 @@ def _write_crm_record(tx, coll, document, rid, current, *, actor, allow_new_auto
 
 def upsert(conn, coll: str, rec: dict, rid: str | None = None, *, merge=False, require_existing=False,
            actor: str = "CRM", allow_new_automation: bool = True) -> dict | None:
-    rid = _row_id(rid or rec.get("id"), coll)
+    supplied_id = rid if rid is not None else rec.get("id")
     expected = rec.get("_expectedRev", _NO_REVISION)
     with write_transaction(conn) as tx:
+        rid = (next_record_id(tx, coll) if supplied_id in (None, "") and coll in NUMBERED_COLLECTIONS
+               else _row_id(supplied_id, coll))
         current = get_record(tx, coll, rid)
         if require_existing and current is None:
             if expected is not _NO_REVISION:
@@ -458,6 +473,9 @@ def import_collection(conn, coll: str, records: list, mode: str = "merge", *,
     for index, rec in enumerate(records, 1):
         if not isinstance(rec, dict):
             raise ValueError(f"Строка {index}: ожидается объект")
+        if coll in NUMBERED_COLLECTIONS and rec.get("id") in (None, ""):
+            validated.append((None, rec))
+            continue
         rid = _row_id(rec.get("id"), coll)
         if rid in seen:
             raise ValueError(f"Строка {index}: ID «{rid}» повторяется")
@@ -482,6 +500,8 @@ def import_collection(conn, coll: str, records: list, mode: str = "merge", *,
         created = updated = 0
         affected = []
         for rid, rec in validated:
+            if rid is None:
+                rid = next_record_id(tx, coll, seen)
             current = get_record(tx, coll, rid) if mode == "merge" or coll in {"production", "skus", "shipments"} else None
             expected = rec.get("_expectedRev", _NO_REVISION)
             if expected is not _NO_REVISION and expected != (current or {}).get("_updatedAt"):

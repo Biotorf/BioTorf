@@ -309,6 +309,11 @@ export const useDbStore = defineStore('db', {
     // ── Сквозной процесс: лид → квалификация → сделка → пилот → КП →
     // заказ → счёт → оплата → доставка → сопровождение (руководство v0.9 §3)
     uid(prefix) {
+      if (['F', 'farms', 'skus'].includes(prefix)) {
+        const bytes = globalThis.crypto.getRandomValues(new Uint8Array(9));
+        const shortKey = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_');
+        return (prefix === 'skus' ? 'P-' : 'F-') + shortKey;
+      }
       return prefix + '-' + (globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
     },
     log(j, text) {
@@ -335,26 +340,26 @@ export const useDbStore = defineStore('db', {
       }
       return j;
     },
-    saveQualification(journeyId, q) {
+    async saveQualification(journeyId, q) {
       const j = this.journeyById(journeyId);
       if (!j) return null;
       if (q.farmAction === 'link' && !this.farmById(q.farmId)) throw new Error('Выберите существующего контрагента.');
       if (q.farmAction === 'create' && !q.newFarmName?.trim()) throw new Error('Укажите название нового контрагента.');
-      j.qualification = { ...q };
       // привязка/создание хозяйства (без дублей — сверять название и контакты)
       if (q.farmAction === 'link' && q.farmId) {
         j.farmId = q.farmId;
       } else if (q.farmAction === 'create' && q.newFarmName) {
         const f = {
-          id: this.uid('F'), name: q.newFarmName.trim(), type: q.clientType || 'Клиент',
+          name: q.newFarmName.trim(), type: q.clientType || 'Клиент',
           region: q.region || '', crop: q.crop || '', area: Number(q.area) || 0,
           owner: j.owner, phone: q.phone || '', source: q.source || 'CRM',
           status: 'Активный', next: j.next || null, notes: q.note || 'Создано из сквозного процесса',
         };
-        this.data.farms.push(f);
-        j.farmId = f.id;
-        this.log(j, `Создано хозяйство ${f.name} (${f.id})`);
+        const { records } = await this.importCollection('farms', [f]);
+        j.farmId = records[0].id;
+        this.log(j, `Создано хозяйство ${f.name} (${j.farmId})`);
       }
+      j.qualification = { ...q };
       if (q.contactName?.trim() && j.farmId) {
         const name = q.contactName.trim();
         const phone = (q.phone || '').replace(/\D/g, '');
@@ -701,9 +706,11 @@ export const useDbStore = defineStore('db', {
           throw new Error('Каждая строка импорта должна быть объектом');
         }
         const { _updatedAt, _delete, ...rec } = raw;
-        return { ...rec, id: String(rec.id ?? '').trim() || this.uid(coll) };
+        const id = String(rec.id ?? '').trim();
+        return { ...rec, id: id || (['farms', 'skus'].includes(coll) ? '' : this.uid(coll)) };
       });
-      if (new Set(prepared.map((row) => row.id)).size !== prepared.length) {
+      const suppliedIds = prepared.map((row) => row.id).filter(Boolean);
+      if (new Set(suppliedIds).size !== suppliedIds.length) {
         throw new Error('В файле есть повторяющиеся ID');
       }
       return serializeCrm(this.crmSync, async () => {
@@ -711,6 +718,7 @@ export const useDbStore = defineStore('db', {
             && !apiOn() && !(await checkApi())) {
           throw new Error('Для завершения выпуска нужна связь с сервером.');
         }
+        if (!apiOn() && prepared.some((row) => !row.id)) await checkApi();
         if (!apiOn() && mode === 'replace') throw new Error('Для замены таблицы требуется подключение к серверу.');
         const pending = this.crmSync.pending[coll];
         if (apiOn() && (mode === 'replace' ? pending.size : prepared.some((row) => pending.has(row.id)))) {
@@ -719,7 +727,8 @@ export const useDbStore = defineStore('db', {
         const response = apiOn() ? await crmApi.importCollection(coll, prepared, mode, manual) : null;
         const rows = new Map((mode === 'replace' ? [] : this.data[coll] || []).map((row) => [String(row.id), row]));
         let created = 0, updated = 0;
-        for (const row of response?.records || prepared) {
+        const savedRecords = response?.records || prepared.map((row) => row.id ? row : { ...row, id: this.uid(coll) });
+        for (const row of savedRecords) {
           const { _expectedRev, ...record } = row;
           const existing = rows.get(record.id);
           if (existing) updated++;
@@ -729,7 +738,7 @@ export const useDbStore = defineStore('db', {
         if (response) acceptCrmState(this.crmSync, this.data, { [coll]: [...rows.values()] }, [coll]);
         else this.data[coll] = [...rows.values()];
         this.save(`Импорт ${coll}: +${created}/${updated}`, coll, !response);
-        return response || { created, updated, total: rows.size };
+        return response || { created, updated, total: rows.size, records: savedRecords };
       });
     },
     async deleteRow(coll, id) {

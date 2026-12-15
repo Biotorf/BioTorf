@@ -396,7 +396,6 @@ async function save() {
       if (props.record?.pasteUsedKg) rec.pasteUsedKg = '';
     }
     if (props.record?._updatedAt) rec._expectedRev = props.record._updatedAt;
-    if (!isEdit.value && !rec.id?.trim()) rec.id = db.uid(props.coll);
     const isInvoice = props.coll === 'invoices';
     const result = await db.importCollection(props.coll, [rec], 'merge', isInvoice);
     if (isInvoice && db.serverOnline) await db.pullCrmState();

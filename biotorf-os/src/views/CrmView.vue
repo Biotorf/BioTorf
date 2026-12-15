@@ -140,14 +140,13 @@ async function createClient() {
   saving.value = true;
   createError.value = '';
   try {
-    const id = db.uid('F');
     const values = Object.fromEntries(Object.entries(detail.value).map(([key, value]) => [key, value.trim()])
       .filter(([, value]) => value));
-    await db.importCollection('farms', [{
-      ...values, id, name, owner: ui.name || ui.login, status: 'Активный', createdAt: new Date().toISOString(),
+    const { records } = await db.importCollection('farms', [{
+      ...values, name, owner: ui.name || ui.login, status: 'Активный', createdAt: new Date().toISOString(),
     }], 'merge');
     creating.value = false;
-    location.hash = clientLink(id);
+    location.hash = clientLink(records[0].id);
   } catch (error) {
     createError.value = error.message || 'Не удалось сохранить клиента.';
   } finally {

@@ -30,3 +30,16 @@ class CardNumbersTest(unittest.TestCase):
         self.assertEqual(crm.upsert(self.conn, "farms", {"name": "Другое имя"}, "F2")["cardNumber"], 2)
         crm.delete(self.conn, "farms", "F2")
         self.assertEqual(crm.upsert(self.conn, "farms", {"name": "Третий"}, "F3")["cardNumber"], 3)
+
+    def test_new_records_receive_short_actual_ids_and_keep_existing_references(self):
+        crm.upsert(self.conn, "farms", {"name": "Старый клиент"}, "uuid-client")
+        crm.upsert(self.conn, "farms", {"name": "Занятый номер"}, "1")
+        crm.upsert(self.conn, "orders", {"farmId": "uuid-client"}, "ORDER")
+        self.assertEqual(crm.upsert(self.conn, "farms", {"name": "Новый"})["id"], "2")
+        crm.delete(self.conn, "farms", "2")
+        imported = crm.import_collection(self.conn, "farms", [
+            {"name": "Новый из файла"}, {"id": "3", "name": "Явный ID"},
+        ])
+        self.assertEqual([row["id"] for row in imported["records"]], ["4", "3"])
+        self.assertEqual(crm.upsert(self.conn, "skus", {"name": "Новый товар"})["id"], "1")
+        self.assertEqual(crm.get_record(self.conn, "orders", "ORDER")["farmId"], "uuid-client")
