@@ -276,7 +276,8 @@ async function startSale() {
         </button>
         <div>
           <div v-if="farm.type || farm.region" class="client-type">{{ [farm.type, farm.region].filter(Boolean).join(' · ') }}</div>
-          <component :is="embedded ? 'h1' : 'h2'">{{ farm.name || farm.id }}</component>
+          <component :is="embedded ? 'h1' : 'h2'">{{ farm.name || 'Клиент' }}</component>
+          <small v-if="farm.cardNumber">Карточка № {{ farm.cardNumber }}</small>
           <div class="client-meta">
             <StatusPill v-if="farm.status" :status="farm.status" />
             <a v-if="phone" :href="'tel:' + phone">{{ phone }}</a>

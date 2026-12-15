@@ -52,7 +52,7 @@ function boolValue(value) {
 }
 
 const unitOptions = ['шт.', 'упак.', 'л', 'кг', 'т'];
-const skuOptions = computed(() => db.skus.filter(isFinished).map((sku) => ({ value: String(sku.id), label: crmTitle(sku) })));
+const skuOptions = computed(() => db.skus.filter(isFinished).map((sku) => ({ value: String(sku.id), label: crmTitle(sku), searchText: sku.cardNumber })));
 const ENUM_FIELD = {
   type: () => Object.entries(stockTypes).map(([value, label]) => ({ value, label })),
   category: () => [{ value: 'material', label: 'Материалы' }, { value: 'packaging', label: 'Тара и упаковка' }],
@@ -94,7 +94,7 @@ function isSelectField(key) {
 function selectOptions(key) {
   if (BOOL_FIELDS.has(key)) return boolOptions;
   if (referenceTable(key)) {
-    return referenceRows(key).map((r) => ({ value: String(r.id), label: crmTitle(r) }));
+    return referenceRows(key).map((r) => ({ value: String(r.id), label: crmTitle(r), searchText: r.cardNumber }));
   }
   const listKey = listKeyFor(key);
   if (props.coll === 'skus' && key === 'unit') {
@@ -213,7 +213,7 @@ const visibleFields = computed(() => props.recipeOnly ? [] : fields.value.filter
     : !['category', 'unit'].includes(key))) &&
   (props.coll !== 'production' || (!['id', 'product', 'unit', 'recipeVersion', 'supplyId', 'powderUsedKg', 'pasteUsedKg', 'plannedPasteKg', 'plannedPowderKg'].includes(key) &&
     (recipeIncludesPaste.value || key !== 'inputLot'))) &&
-  (!props.requisitesOnly || key !== 'id') &&
+  key !== 'cardNumber' && (!props.requisitesOnly || key !== 'id') &&
   (!coreFields[props.coll] || showExtraFields.value || coreFields[props.coll].includes(key) ||
     (props.coll === 'production' && ['powderUsedKg', 'plannedPowderKg'].includes(key) && props.record?.[key] != null))));
 const extraFieldsCount = computed(() => !props.recipeOnly && coreFields[props.coll] ?
@@ -315,7 +315,7 @@ async function save() {
   if (busy.value || addingBusy.value || linkedDraft.value) return;
   error.value = ''; busy.value = true;
   try {
-    const rec = {};
+    const rec = isEdit.value ? { id: props.record.id } : {};
     if (props.coll === 'production' && form.value.status === 'Завершено' && !form.value.lot?.trim() &&
         (!isEdit.value || form.value.status !== initial.status || form.value.lot !== initial.lot)) {
       throw new Error('Укажите номер партии готовой продукции.');
@@ -347,7 +347,7 @@ async function save() {
     }
     for (const k of fields.value) {
       if (['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'materialsCost', 'unitCost'].includes(k) || (props.coll === 'production' && ['consumptionSnapshot', 'materialsCost', 'unitCost'].includes(k)) || (props.coll === 'skus' && k === 'stockType') || (k === 'stage' && props.coll === 'deals' && props.record?.journeyId)) continue;
-      if (props.coll === 'production' && k === 'plannedVolumeL') continue;
+      if (k === 'cardNumber' || (props.coll === 'production' && k === 'plannedVolumeL')) continue;
       let v = form.value[k];
       if (k !== 'id' && (isEdit.value ? v === initial[k] : v === '')) continue;
       if (referenceTable(k) && v && !referenceRows(k).some((row) => String(row.id) === v)) {

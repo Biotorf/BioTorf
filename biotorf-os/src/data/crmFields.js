@@ -1,7 +1,7 @@
 import { REQUISITE_FIELDS } from './requisites';
 
 const SCHEMAS = {
-  farms:      ['id', 'name', 'type', 'region', 'crop', 'area', 'owner', 'status', 'next', 'phone', 'email', ...REQUISITE_FIELDS.map(([key]) => key), 'source', 'notes'],
+  farms:      ['cardNumber', 'name', 'type', 'region', 'crop', 'area', 'owner', 'status', 'next', 'phone', 'email', ...REQUISITE_FIELDS.map(([key]) => key), 'source', 'notes'],
   leads:      ['id', 'name', 'contactName', 'phone', 'company', 'farmId', 'region', 'source', 'owner', 'status', 'next'],
   deals:      ['id', 'title', 'farmId', 'journeyId', 'stage', 'volumeL', 'amount', 'owner', 'next'],
   orders:     ['id', 'number', 'farmId', 'dealId', 'journeyId', 'quoteId', 'date', 'sku', 'product', 'qty', 'unit', 'items', 'amount', 'status', 'owner'],
@@ -10,7 +10,7 @@ const SCHEMAS = {
   shipments:  ['id', 'number', 'orderId', 'farmId', 'journeyId', 'date', 'planDate', 'carrier', 'vehicle', 'transport', 'driver', 'plate', 'route', 'items', 'amount', 'status', 'received'],
   tasks:      ['id', 'title', 'owner', 'due', 'priority', 'status', 'refKind', 'refId'],
   contacts:   ['id', 'farmId', 'name', 'role', 'phone', 'whatsapp', 'telegram', 'email', 'primary'],
-  skus:       ['id', 'name', 'type', 'stockType', 'components', 'line', 'pack', 'recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'status', 'category', 'unit', 'price', 'stock', 'notes'],
+  skus:       ['cardNumber', 'name', 'type', 'stockType', 'components', 'line', 'pack', 'recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'status', 'category', 'unit', 'price', 'stock', 'notes'],
   warehouse:  ['id', 'sku', 'batch', 'qty', 'reserved', 'unit', 'warehouse', 'expiry', 'status', 'orderId'],
   production: ['id', 'date', 'sku', 'product', 'lot', 'qty', 'unit', 'plannedVolumeL', 'recipeVersion', 'plannedPasteKg', 'plannedPowderKg', 'status', 'supplyId', 'inputLot', 'pasteUsedKg', 'powderUsedKg', 'actualQty', 'qcStatus', 'shift', 'operator', 'notes', 'orderId'],
   pilots:     ['id', 'title', 'farmId', 'dealId', 'journeyId', 'crop', 'area', 'startDate', 'endDate', 'nextCheck', 'control', 'goal', 'status', 'owner', 'result'],
@@ -37,7 +37,7 @@ export const COLL_RU = {
 
 export const FIELD_RU = {
   ...Object.fromEntries(REQUISITE_FIELDS),
-  id: 'ID', name: 'Название', contactName: 'Контактное лицо', phone: 'Телефон',
+  cardNumber: '№ карточки', id: 'ID', name: 'Название', contactName: 'Контактное лицо', phone: 'Телефон',
   company: 'Компания', region: 'Регион', source: 'Источник', owner: 'Ответственный',
   status: 'Статус', next: 'Следующее действие', notes: 'Заметки', type: 'Тип',
   crop: 'Культура', area: 'Площадь', title: 'Название / тема', farmId: 'Клиент',
@@ -114,6 +114,7 @@ export function crmFields(coll, records) {
       'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'supplyId'],
     logistics: ['receiptStatus', 'depletedReceiptItems', 'stockEventId', 'receiptModel'],
   };
+  if (['farms', 'skus'].includes(coll)) keys.delete('id');
   return [...keys].filter((key) => !key.startsWith('_') && !aliases.includes(key) && !hidden[coll]?.includes(key));
 }
 

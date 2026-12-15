@@ -43,7 +43,7 @@ const options = computed(() => {
     const value = item?.value ?? item;
     if ((typeof value !== 'string' && typeof value !== 'number') || value === '') continue;
     const key = String(value);
-    if (!byValue.has(key)) byValue.set(key, { key, value, label: String(item?.label ?? value) });
+    if (!byValue.has(key)) byValue.set(key, { key, value, label: String(item?.label ?? value), searchText: String(item?.searchText ?? '') });
   }
   if (selected.value && !byValue.has(selected.value)) {
     byValue.set(selected.value, { key: selected.value, value: props.modelValue, label: `${selected.value} (текущее)` });
@@ -54,8 +54,8 @@ const options = computed(() => {
 const showSearch = computed(() => props.searchable && (props.alwaysSearch || options.value.length >= 10));
 const filtered = computed(() => {
   const term = showSearch.value ? query.value.trim().toLocaleLowerCase('ru') : '';
-  return term ? options.value.filter(({ key, label }) => key === selected.value ||
-    label.toLocaleLowerCase('ru').includes(term) || key.toLocaleLowerCase('ru').includes(term)) : options.value;
+  return term ? options.value.filter(({ key, label, searchText }) => key === selected.value ||
+    label.toLocaleLowerCase('ru').includes(term) || searchText?.includes(term) || key.toLocaleLowerCase('ru').includes(term)) : options.value;
 });
 
 const renderedOptions = computed(() => {

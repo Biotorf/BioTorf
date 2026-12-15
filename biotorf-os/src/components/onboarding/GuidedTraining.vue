@@ -2,10 +2,14 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useUiStore } from '@/stores/ui';
 import TrainingExercise from './TrainingExercise.vue';
-import { trainingCourses } from './steps';
+import { trainingCourses as allCourses } from './steps';
 
 const emit = defineEmits(['close']);
 const ui = useUiStore();
+const trainingCourses = allCourses.map((course) => ({
+  ...course,
+  steps: course.steps.filter((step) => !step.roles || step.roles.includes(ui.role)),
+}));
 const panel = ref(null);
 const heading = ref(null);
 const area = ref(null);

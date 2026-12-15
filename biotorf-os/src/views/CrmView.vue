@@ -26,7 +26,7 @@ function routeQuery() { return new URLSearchParams(location.hash.split('?')[1]);
 const selected = ref(routeQuery().get('client'));
 function clientLink(id) { return '#/crm?' + new URLSearchParams({ client: id }); }
 
-const category = ref('all');
+const category = ref(routeQuery().get('directory') === 'suppliers' ? 'supplier' : 'all');
 const owner = ref('');
 const status = ref('');
 const sortBy = ref('next');
@@ -72,7 +72,7 @@ const customers = computed(() => {
     if (status.value && client.status !== status.value) return false;
     if (!query) return true;
     const { phone, email, contacts } = clientInfo.value.get(client.id);
-    return [client.name, client.owner, client.region, client.type, client.taxId, client.legalName, client.shortName, phone, email]
+    return [client.name, client.cardNumber, client.owner, client.region, client.type, client.taxId, client.legalName, client.shortName, phone, email]
       .some(includesQuery) || contacts.some((contact) =>
       [contact.name, contact.phone, contact.email].some(includesQuery)) ||
       (digits.length >= 3 && [phone, ...contacts.map((contact) => contact.phone)]
@@ -88,7 +88,7 @@ const customers = computed(() => {
 });
 const page = ref(1);
 const pageSize = 36;
-const clientColumns = ['name', 'type', 'region', 'phone', 'email', 'owner', 'next', 'status'];
+const clientColumns = ['cardNumber', 'name', 'type', 'region', 'phone', 'email', 'owner', 'next', 'status'];
 const pageCount = computed(() => Math.ceil(customers.value.length / pageSize));
 const shownCustomers = computed(() => customers.value.slice((page.value - 1) * pageSize, page.value * pageSize));
 const { covers } = useCrmPhotoCovers('farms', () => selected.value ? [] : shownCustomers.value.map((client) => client.id));
@@ -109,6 +109,7 @@ function openCreate() {
 function readRoute() {
   const route = routeQuery();
   selected.value = route.get('client');
+  if (route.has('directory')) category.value = route.get('directory') === 'suppliers' ? 'supplier' : 'all';
   if (!selected.value && route.get('new') === '1') openCreate();
   else creating.value = false;
 }
@@ -252,7 +253,8 @@ async function createClient() {
                 </CrmPhotoThumbnail>
               </span>
               <div>
-                <h2>{{ client.name || client.id }}</h2>
+                <h2>{{ client.name || 'Клиент' }}</h2>
+                <small v-if="client.cardNumber">№ {{ client.cardNumber }}</small>
                 <p v-if="client.type || client.region">{{ [client.type, client.region].filter(Boolean).join(' · ') }}</p>
               </div>
             </div>

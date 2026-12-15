@@ -13,9 +13,13 @@ const db = useDbStore();
 const { canEditCollection } = usePermissions();
 const { money } = useFormatters();
 const filter = ref('');
-const category = ref(FINISHED);
-const rawCategory = ref('');
 const recipeTab = 'recipes';
+function categoryFromRoute() {
+  const value = new URLSearchParams(location.hash.split('?')[1]).get('catalog');
+  return value === 'raw' ? RAW : value === recipeTab ? recipeTab : FINISHED;
+}
+const category = ref(categoryFromRoute());
+const rawCategory = ref('');
 const allRaw = computed(() => rawCatalog(db.skus));
 const editor = ref(null);
 const page = ref(1);
@@ -25,7 +29,7 @@ const visible = computed(() => {
   const rows = category.value === RAW ? allRaw.value : db.skus.filter(isFinished);
   return rows.filter((row) =>
     (category.value !== RAW || !rawCategory.value || isPackaging(row) === (rawCategory.value === 'packaging')) &&
-    (!query || [row.name, row.id, row.line].join(' ').toLowerCase().includes(query)));
+    (!query || [row.name, row.cardNumber, row.line].join(' ').toLowerCase().includes(query)));
 });
 const pageCount = computed(() => Math.max(1, Math.ceil(visible.value.length / pageSize)));
 const shownProducts = computed(() => visible.value.slice((page.value - 1) * pageSize, page.value * pageSize));
@@ -38,7 +42,12 @@ const selectedSku = ref(readPhotoSelection());
 const product = computed(() => db.skus.find((row) => String(row.id) === selectedSku.value));
 const galleryHeading = ref(null);
 function productPhotos(id) { return '#/products?' + new URLSearchParams({ sku: id }); }
-function syncPhotoSelection() { selectedSku.value = readPhotoSelection(); }
+function syncPhotoSelection() {
+  selectedSku.value = readPhotoSelection();
+  if (!selectedSku.value && new URLSearchParams(location.hash.split('?')[1]).has('catalog')) {
+    category.value = categoryFromRoute();
+  }
+}
 onMounted(() => window.addEventListener('hashchange', syncPhotoSelection));
 onBeforeUnmount(() => window.removeEventListener('hashchange', syncPhotoSelection));
 watch(galleryHeading, (heading) => {
@@ -90,8 +99,8 @@ function openPhotosForNewProduct(record) {
     <div class="toolbar">
       <div class="actionbar" role="group" aria-label="Раздел каталога">
       <button v-for="(label, key) in stockTypes" :key="key" type="button" class="btn slim"
-        :class="{ primary: category === key }" :aria-pressed="category === key" @click="category = key">{{ label }}</button>
-      <button type="button" class="btn slim" :class="{ primary: category === recipeTab }" :aria-pressed="category === recipeTab" @click="category = recipeTab">Рецептуры</button>
+        :class="{ primary: category === key }" :data-tour="'catalog-' + key" :aria-pressed="category === key" @click="category = key">{{ label }}</button>
+      <button type="button" class="btn slim" :class="{ primary: category === recipeTab }" data-tour="catalog-recipes" :aria-pressed="category === recipeTab" @click="category = recipeTab">Рецептуры</button>
       </div>
       <label v-if="category === RAW">
         <span class="sr-only">Категория сырья</span>
@@ -101,7 +110,7 @@ function openPhotosForNewProduct(record) {
           <option value="packaging">Тара и упаковка</option>
         </select>
       </label>
-      <input v-model="filter" type="search" class="input" aria-label="Поиск товара" placeholder="Название или артикул" />
+      <input v-model="filter" type="search" class="input" aria-label="Поиск товара" placeholder="Название или номер карточки" />
       <a href="#/registry?table=skus">Полный реестр товаров</a>
     </div>
     <div v-if="visible.length" class="product-grid">
@@ -119,7 +128,7 @@ function openPhotosForNewProduct(record) {
               <span v-if="isPackaging(row)" class="pill">Тара и упаковка</span>
               <span v-else-if="row.line" class="pill">{{ row.line }}</span>
             </div>
-            <p class="subtitle">{{ [isFinished(row) && row.pack ? row.pack + ' л' : stockUnit(row), row.price != null && row.price !== '' ? money(row.price) : ''].filter(Boolean).join(' · ') }}</p>
+            <p class="subtitle">{{ [row.cardNumber ? '№ ' + row.cardNumber : '', isFinished(row) && row.pack ? row.pack + ' л' : stockUnit(row), row.price != null && row.price !== '' ? money(row.price) : ''].filter(Boolean).join(' · ') }}</p>
           </div>
         </header>
         <ul v-if="row.components?.length" class="mini">

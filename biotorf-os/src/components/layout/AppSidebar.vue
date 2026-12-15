@@ -35,7 +35,7 @@ watch(() => ui.view, (view) => {
     </a>
     <nav class="nav main-nav" aria-label="Основные разделы">
       <button
-        v-for="[key, icon, label] in primary" :key="key" type="button"
+        v-for="[key, icon, label] in primary" :key="key" :data-tour="'nav-' + key" type="button"
         :class="{ active: ui.view === key }" :aria-current="ui.view === key ? 'page' : undefined"
         @click="ui.go(key)"
       >
@@ -46,10 +46,10 @@ watch(() => ui.view, (view) => {
       </button>
     </nav>
     <nav v-if="more" id="extra-nav" class="nav extra-nav" aria-label="Дополнительные разделы">
-      <button v-for="[key, label] in extra" :key="key" type="button" :class="{ active: ui.view === key }" @click="ui.go(key)">{{ label }}</button>
-      <button v-if="ui.role === 'director'" type="button" :class="{ active: ui.view === 'employees' }" @click="ui.go('employees')">Сотрудники и роли</button>
-      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'channels' }" @click="ui.go('channels')">Каналы связи</button>
-      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'organization' }" @click="ui.go('organization')">Настройки организации</button>
+      <button v-for="[key, label] in extra" :key="key" :data-tour="'nav-' + key" type="button" :class="{ active: ui.view === key }" @click="ui.go(key)">{{ label }}</button>
+      <button v-if="ui.role === 'director'" type="button" :class="{ active: ui.view === 'employees' }" data-tour="nav-employees" @click="ui.go('employees')">Сотрудники и роли</button>
+      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'channels' }" data-tour="nav-channels" @click="ui.go('channels')">Каналы связи</button>
+      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'organization' }" data-tour="nav-organization" @click="ui.go('organization')">Настройки организации</button>
       <a class="manual-entry" href="/manual.html#start" target="_blank" rel="noopener">Справка</a>
     </nav>
   </aside>

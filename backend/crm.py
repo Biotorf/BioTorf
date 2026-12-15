@@ -187,7 +187,43 @@ def _record_data(rec: dict, rid: str) -> dict:
     return {**{k: v for k, v in rec.items() if k not in ("_updatedAt", "_expectedRev", "_delete")}, "id": rid}
 
 
+NUMBERED_COLLECTIONS = ("farms", "skus")
+NUMBER_SEQUENCES = "crmCardSequences"
+
+
+def _next_card_number(tx, coll):
+    sequence = get_record(tx, NUMBER_SEQUENCES, coll)
+    number = (sequence or {}).get("last", 0) + 1
+    _write(tx, NUMBER_SEQUENCES, {"last": number}, coll)
+    return number
+
+
+def backfill_card_numbers(conn):
+    with write_transaction(conn) as tx:
+        for coll in NUMBERED_COLLECTIONS:
+            rows = tx.execute(
+                "SELECT id, data, updated FROM crm_records WHERE coll=? ORDER BY updated,id",
+                (coll,),
+            ).fetchall()
+            missing = [row for row in map(_row_to_rec, rows) if not row.get("cardNumber")]
+            if not missing:
+                continue
+            sequence = get_record(tx, NUMBER_SEQUENCES, coll)
+            number = (sequence or {}).get("last", 0)
+            updates = []
+            stamp = _now()
+            for row in missing:
+                number += 1
+                row["cardNumber"] = number
+                updates.append((json.dumps(_record_data(row, row["id"]), ensure_ascii=False), stamp, coll, row["id"]))
+            tx.executemany("UPDATE crm_records SET data=?, updated=? WHERE coll=? AND id=?", updates)
+            _write(tx, NUMBER_SEQUENCES, {"last": number}, coll)
+
+
 def _write(tx, coll: str, rec: dict, rid: str) -> dict:
+    if coll in NUMBERED_COLLECTIONS:
+        current = get_record(tx, coll, rid) or {}
+        rec = {**rec, "cardNumber": current.get("cardNumber") or _next_card_number(tx, coll)}
     norm_field = "pasteKgPerL" if rec.get("pasteKgPerL") not in (None, "") else "powderKgPerL"
     if coll == "skus" and any(rec.get(field) not in (None, "") for field in (norm_field, "lossPct")):
         try:

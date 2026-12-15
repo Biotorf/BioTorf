@@ -1,4 +1,7 @@
+import { siteWalkthrough } from './siteWalkthrough';
+
 export const trainingCourses = [
+  siteWalkthrough,
   {
     id: 'getting-started',
     icon: '↗',

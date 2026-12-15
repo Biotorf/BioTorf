@@ -320,6 +320,12 @@ function showLinkedForm() {
   const hash = location.hash;
   if (hash.split('?')[0] !== '#/warehouse') return;
   const query = new URLSearchParams(hash.split('?')[1]);
+  if (query.get('stock') === 'raw') selectWarehouse(RAW);
+  if (query.get('stock') === 'finished') selectWarehouse(FINISHED);
+  if (query.get('stock') === 'history') {
+    selectedBalance.value = null;
+    tab.value = 'history';
+  }
   const type = query.get('movement');
   if (!type || form.value) return;
   showForm(type, { collection: query.get('sourceCollection'), id: query.get('sourceId') || '' }, query.get('orderId') || '');
@@ -473,9 +479,9 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
       <div v-if="ready" class="actionbar">
         <button class="btn slim" data-tour="warehouse-balance" :class="{ primary: tab === 'balances' && warehouseType === RAW }"
           :aria-pressed="tab === 'balances' && warehouseType === RAW" @click="selectWarehouse(RAW)">Склад сырья</button>
-        <button class="btn slim" :class="{ primary: tab === 'balances' && warehouseType === FINISHED }"
+        <button data-tour="warehouse-finished" class="btn slim" :class="{ primary: tab === 'balances' && warehouseType === FINISHED }"
           :aria-pressed="tab === 'balances' && warehouseType === FINISHED" @click="selectWarehouse(FINISHED)">Склад ГП</button>
-        <button class="btn slim" :class="{ primary: tab === 'history' }" :aria-pressed="tab === 'history'" @click="selectedBalance = null; tab = 'history'">Журнал движений</button>
+        <button data-tour="warehouse-history" class="btn slim" :class="{ primary: tab === 'history' }" :aria-pressed="tab === 'history'" @click="selectedBalance = null; tab = 'history'">Журнал движений</button>
       </div>
       <div class="actionbar">
         <button class="btn slim ghost" :disabled="loading || saving" @click="refresh">{{ loading ? 'Обновление…' : 'Обновить' }}</button>

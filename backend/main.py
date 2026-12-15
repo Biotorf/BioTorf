@@ -219,6 +219,8 @@ def _ensure_schema():
             crm.init_tables(conn)
             record_photos.init_tables(conn)
             users.init_tables(conn)
+        with store.connect() as conn:
+            crm.backfill_card_numbers(conn)
         _ensure_channels_schema()
         if store.IS_POSTGRES:
             missing = _missing_pg_tables()
@@ -1993,7 +1995,6 @@ def send_generic_outbox(kind: str, text: str, item: dict) -> tuple[bool | None, 
     secret = channels.get_secret(kind, "secret") or ""
     try:
         import urllib.request
-from decimal import Decimal
         req = urllib.request.Request(url, data=json.dumps(payload).encode(),
                                      headers={"Content-Type": "application/json",
                                               **({"X-Webhook-Secret": secret} if secret else {})})
