@@ -157,7 +157,7 @@ CORS_ORIGINS = [o.strip() for o in _env(
 # ── авторизация (backend/auth.py): значения из окружения / .env ──
 os.environ.setdefault("AUTH_SECRET", _env("AUTH_SECRET"))
 os.environ.setdefault("AUTH_PASSWORD", _env("AUTH_PASSWORD"))
-os.environ.setdefault("AUTH_TOKEN_TTL", _env("AUTH_TOKEN_TTL", "43200"))
+os.environ.setdefault("AUTH_TOKEN_TTL", _env("AUTH_TOKEN_TTL", str(auth.DEFAULT_AUTH_TOKEN_TTL)))
 os.environ.setdefault("AUTH_DEFAULT_ROLE", _env("AUTH_DEFAULT_ROLE", "director"))
 os.environ.setdefault("DEV_MODE", _env("DEV_MODE"))
 auth.AUTH_SECRET = os.environ["AUTH_SECRET"].strip()
@@ -165,7 +165,7 @@ auth.AUTH_PASSWORD = os.environ["AUTH_PASSWORD"].strip()
 try:
     auth.AUTH_TOKEN_TTL = int(os.environ["AUTH_TOKEN_TTL"] or 43200)
 except ValueError:
-    auth.AUTH_TOKEN_TTL = 43200
+    auth.AUTH_TOKEN_TTL = auth.DEFAULT_AUTH_TOKEN_TTL
 auth.DEV_MODE = os.environ["DEV_MODE"].strip().lower() in ("1", "true", "yes", "on")
 
 # Хранилище медиафайлов (голосовые Telegram): скачанные входящие и запись исходящих.

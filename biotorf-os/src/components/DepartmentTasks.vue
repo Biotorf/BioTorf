@@ -1,9 +1,12 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref } from 'vue';
+import CrmSelectField from '@/components/CrmSelectField.vue';
+import { usePermissions } from '@/composables/usePermissions';
 import { useDbStore } from '@/stores/db';
 import { departmentTasksApi } from '@/api/departmentTasksClient';
 
 const db = useDbStore();
+const { canEditCollection } = usePermissions();
 const departments = { production: 'Производство', marketing: 'Маркетинг', sales: 'Отдел продаж' };
 const statuses = { new: 'К исполнению', working: 'В работе', blocked: 'Задержка', done: 'Выполнена', cancelled: 'Отменена' };
 const closed = (task) => ['done', 'cancelled'].includes(task.status);
@@ -44,7 +47,7 @@ async function load() {
 }
 
 async function refresh() {
-  if (busy.value) return;
+  if (busy.value || editor.value?.items?.some((item) => item.addingProduct)) return;
   busy.value = true;
   error.value = '';
   try { await load(); } catch (cause) { error.value = cause.message; }
@@ -167,12 +170,10 @@ async function save() {
             <h4>План выпуска</h4>
             <p class="mini">Выберите Agro или Home нужной фасовки из каталога. Количество указывайте в канистрах или бутылках.</p>
             <div v-for="(item, index) in editor.items" :key="item.key" class="task-fields">
-              <label class="field">Товар и фасовка
-                <select v-model="item.productId" class="select" required>
-                  <option value="" disabled>Выберите товар</option>
-                  <option v-for="product in products" :key="product.id" :value="product.id">{{ product.name }} · {{ product.pack }} л</option>
-                </select>
-              </label>
+              <CrmSelectField v-model="item.productId" class="field" label="Товар и фасовка" searchable required
+                :options="products.map((product) => ({ value: product.id, label: product.name + ' · ' + product.pack + ' л' }))"
+                :create-collection="canEditCollection('skus') ? 'skus' : ''" :create-initial="{ type: 'FINISHED' }"
+                @busy-change="item.addingProduct = $event" />
               <label class="field">Количество, шт. <input v-model.number="item.quantity" type="number" min="1" max="1000000000" step="1" class="input" required /></label>
               <button v-if="editor.items.length > 1" type="button" class="btn slim ghost" @click="editor.items.splice(index, 1)">Убрать позицию</button>
             </div>

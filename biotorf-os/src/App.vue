@@ -29,38 +29,96 @@ async function closeTraining() {
 }
 const pending = computed(() => authState.user?.role === 'pending');
 
-// при старте: восстанавливаем профиль из localStorage, затем узнаём у /health,
-// требует ли сервер авторизацию; только после этого тянем CRM
-onMounted(async () => {
-  try {
-    const stored = JSON.parse(localStorage.getItem('biotorf.auth.user') || 'null');
-    if (stored) ui.applySession(stored);
-  } catch { /* битый localStorage */ }
-  await checkAuthRequired();
-  authChecked.value = true;
-  if (isAuthed() && !pending.value) db.pullCrmState();
+const connecting = ref(true);
+const connectionError = ref(false);
+const hasConnected = ref(false);
+let retryTimer;
+let connectionAttempt;
+let mounted = false;
+
+function scheduleRetry(delay) {
+  clearTimeout(retryTimer);
+  if (mounted) retryTimer = setTimeout(() => connect(), delay);
+}
+
+function connect() {
+  if (connectionAttempt) return connectionAttempt;
+  clearTimeout(retryTimer);
+  connectionAttempt = Promise.resolve().then(async () => {
+    try {
+      if (!authChecked.value) await checkAuthRequired();
+      authChecked.value = true;
+      if (!isAuthed() || pending.value) return;
+      for (let attempt = 0; attempt < 3 && mounted; attempt += 1) {
+        try {
+          if (await db.pullCrmState({ forceHealth: true, rejectUnauthorized: true })) {
+            hasConnected.value = true;
+            connectionError.value = false;
+            return;
+          }
+        } catch (error) {
+          if (error.status === 401) {
+            sessionExpired();
+            return;
+          }
+          throw error;
+        }
+        if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, (attempt + 1) * 1000));
+      }
+      if (mounted) {
+        connectionError.value = true;
+        scheduleRetry(15000);
+      }
+    } finally {
+      connecting.value = false;
+      connectionAttempt = null;
+    }
+  });
+  return connectionAttempt;
+}
+
+function reconnectOnReturn() {
+  if (!document.hidden && isAuthed() && !pending.value) void connect();
+}
+
+onMounted(() => {
+  mounted = true;
+  if (authState.user) ui.applySession(authState.user);
+  void connect();
+  window.addEventListener('focus', reconnectOnReturn);
+  window.addEventListener('online', reconnectOnReturn);
+  document.addEventListener('visibilitychange', reconnectOnReturn);
+});
+onBeforeUnmount(() => {
+  mounted = false;
+  clearTimeout(retryTimer);
+  window.removeEventListener('focus', reconnectOnReturn);
+  window.removeEventListener('online', reconnectOnReturn);
+  document.removeEventListener('visibilitychange', reconnectOnReturn);
 });
 
 function onSession() {
-  // успешный вход/регистрация (в т.ч. pending): применяем сессию из authClient
   ui.applySession(authState.user);
   authChecked.value = true;
-  if (isAuthed() && !pending.value) db.pullCrmState({ forceHealth: true });
-  // pending-сотрудник сразу видит модалку профиля, чтобы заполнить данные
-  if (authState.user && authState.user.role === 'pending') {
+  if (pending.value) {
     ui.openMyProfile();
+  } else {
+    connecting.value = true;
+    void connect();
   }
 }
 
-// 401 — сессия истекла или её отозвали. 403 сообщает об ограничении доступа.
 function sessionExpired() {
+  clearTimeout(retryTimer);
+  connecting.value = false;
+  connectionError.value = false;
+  hasConnected.value = false;
   trainingOpen.value = false;
-  logout(); ui.clearSession(); ui.closeModal(); authChecked.value = true;
+  logout();
+  ui.clearSession();
+  ui.closeModal();
+  authChecked.value = true;
 }
-onMounted(() => window.addEventListener('unhandledrejection', (ev) => {
-  const m = String(ev.reason && ev.reason.message || ev.reason || '');
-  if (ev.reason?.status === 401 || /API 401/.test(m)) sessionExpired();
-}));
 
 // навигация кнопкой «назад/вперёд» браузера тоже меняет раздел
 function onHashChange() {
@@ -107,7 +165,7 @@ const currentView = computed(() => views[ui.view] || views.dashboard);
 <template>
   <!-- пока сервер требует токен, а сессии нет — только экран входа/регистрации -->
   <AuthGate v-if="authChecked && authState.required && !isAuthed()" @session="onSession" />
-  <div v-else-if="!authChecked" class="boot">Загрузка…</div>
+  <div v-else-if="!authChecked || connecting" class="boot" role="status">Подключаемся к CRM и загружаем данные…</div>
   <main v-else-if="pending" class="pending">
     <section class="panel pending-box">
       <h1>Ожидается подтверждение доступа</h1>
@@ -122,7 +180,11 @@ const currentView = computed(() => views[ui.view] || views.dashboard);
     <main class="main">
       <AppTopbar @start-training="startTraining" />
       <div class="content">
-        <Suspense>
+        <p v-if="connectionError" class="note" role="status">
+          Сервер временно недоступен. CRM восстанавливает подключение автоматически.
+          <button type="button" class="btn slim" @click="connect">Повторить сейчас</button>
+        </p>
+        <Suspense v-if="hasConnected">
           <component :is="currentView" />
           <template #fallback>
             <div class="empty">Загрузка раздела…</div>

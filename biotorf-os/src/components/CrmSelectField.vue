@@ -1,5 +1,5 @@
 <script setup>
-import { computed, nextTick, ref, useId, watch } from 'vue';
+import { computed, defineAsyncComponent, nextTick, ref, useId, watch } from 'vue';
 import { useDbStore } from '@/stores/db';
 
 const props = defineProps({
@@ -13,6 +13,8 @@ const props = defineProps({
   alwaysSearch: Boolean,
   allowEdit: Boolean,
   allowCreate: Boolean,
+  createCollection: { type: String, default: '' },
+  createInitial: { type: Object, default: () => ({}) },
   hideLabel: Boolean,
   required: Boolean,
   placeholder: { type: String, default: '— не выбрано —' },
@@ -26,12 +28,14 @@ const draftInput = ref(null);
 const query = ref('');
 const draft = ref('');
 const adding = ref(false);
+const creatingRecord = ref(false);
+const RecordEditor = defineAsyncComponent(() => import('@/components/CrmRowModal.vue'));
 const saving = ref(false);
 const error = ref('');
 const selected = computed(() => String(props.modelValue ?? ''));
 const canAdd = computed(() => props.listKey
   ? db.canAddListItem(props.listKey)
-  : props.allowCreate);
+  : Boolean(props.createCollection || props.allowCreate));
 
 watch(() => props.listKey, (key) => {
   if (key) db.refreshListOptions().catch(() => {});
@@ -76,11 +80,26 @@ function onSelect(event) {
 }
 
 async function toggleAdd() {
-  if (!props.listKey) return emit('create-request');
+  if (!props.listKey) {
+    if (!props.createCollection) return emit('create-request');
+    creatingRecord.value = true;
+    emit('busy-change', true);
+    return;
+  }
   if (adding.value) return closeAdd();
   adding.value = true;
   await nextTick();
   draftInput.value?.focus();
+}
+
+function closeRecord() {
+  creatingRecord.value = false;
+  emit('busy-change', false);
+  nextTick(() => selectControl.value?.focus());
+}
+
+function recordSaved(record) {
+  if (record?.id) choose(String(record.id));
 }
 
 function closeAdd() {
@@ -124,7 +143,7 @@ async function saveOption() {
       </select>
       <button v-if="allowEdit && selected" class="btn slim" type="button" :disabled="disabled || saving"
         :aria-label="`Изменить · ${label}`" @click="emit('edit-request')">Изменить</button>
-      <button v-if="canAdd" class="btn slim plus" type="button" :disabled="disabled || saving"
+      <button v-if="canAdd" class="btn slim plus" type="button" :disabled="disabled || saving || creatingRecord"
         :aria-label="`${listKey ? 'Добавить значение' : 'Создать запись'} · ${label}`"
         :aria-expanded="listKey ? adding : undefined" :title="listKey ? 'Добавить значение в справочник' : 'Создать связанную запись'"
         @click="toggleAdd">＋</button>
@@ -135,6 +154,8 @@ async function saveOption() {
     <div v-if="query.trim() && !filtered.some(({ key }) => key !== selected)" class="select-help" role="status">
       Нет совпадений
     </div>
+    <RecordEditor v-if="creatingRecord" inline :coll="createCollection" :initial-values="createInitial"
+      :allow-reference-create="false" require-server @saved="recordSaved" @close="closeRecord" />
     <div v-if="canAdd && adding" class="addition">
       <div class="control-row">
         <input ref="draftInput" v-model="draft" class="input" type="text" maxlength="500" placeholder="Новое значение"

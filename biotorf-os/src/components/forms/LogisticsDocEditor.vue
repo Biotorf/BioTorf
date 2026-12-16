@@ -1,6 +1,6 @@
 <script setup>
 import { SUPPLIER_TYPE } from '@/data/clientDesk';
-import { FINISHED_WAREHOUSE, isFinished, PASTE, RAW_WAREHOUSE, rawCatalog, stockUnit } from '@/data/stockCatalog';
+import { FINISHED, FINISHED_WAREHOUSE, isFinished, PASTE, RAW, RAW_WAREHOUSE, rawCatalog, stockUnit } from '@/data/stockCatalog';
 // Редактор поставок и отгрузок.
 // Таблица позиций редактируется прямо в ячейках — как в Excel:
 //   товар | кол-во | ед. | цена | сумма (авто) | примечание.
@@ -27,7 +27,7 @@ const emit = defineEmits(['close', 'additional-receipt']);
 const db = useDbStore();
 const ui = useUiStore();
 const { money, num } = useFormatters();
-const { canEdit, canSeeFarm } = usePermissions();
+const { canEdit, canEditCollection, canSeeFarm } = usePermissions();
 onMounted(() => db.refreshListOptions().catch(() => {}));
 const canWrite = computed(() => canEdit('shipments'));
 const formId = useId();
@@ -400,9 +400,9 @@ function exportCsv() {
       </div>
       <template v-if="isDispatch">
         <CrmSelectField v-model="form.farmId" :disabled="!!shipmentId" class="field" :label="label('farmId')" :options="customers"
-          searchable placeholder="Выберите клиента" @change="chooseFarm" />
+          searchable placeholder="Выберите клиента" :create-collection="canEditCollection('farms') ? 'farms' : ''" @busy-change="setListBusy('client', $event)" @change="chooseFarm" />
         <CrmSelectField v-model="form.orderId" :disabled="!!shipmentId" class="field" :label="label('orderId')" :options="orders"
-          searchable placeholder="Выберите заказ" @change="chooseOrder" />
+          searchable placeholder="Выберите заказ" :create-collection="canEditCollection('orders') ? 'orders' : ''" :create-initial="{ farmId: form.farmId }" @busy-change="setListBusy('order', $event)" @change="chooseOrder" />
         <div class="field">
           <label :for="fieldId('party')">{{ label('party') }}</label>
           <input :id="fieldId('party')" v-model="form.party" class="input" placeholder="Имя получателя в документе">
@@ -457,6 +457,8 @@ function exportCsv() {
               <CrmSelectField v-if="!receiptStockLocked" v-model="it.skuId"
                 :label="'Товар'" :options="products"
                 hide-label searchable :required="!isDispatch"
+                :create-collection="canEditCollection('skus') ? 'skus' : ''" :create-initial="{ type: isDispatch ? FINISHED : RAW }"
+                @busy-change="setListBusy(it.key, $event)"
                 :placeholder="isDispatch ? '— свободная позиция —' : 'Выберите сырьё'" @change="onSku(it, $event)" />
               <input v-if="receiptStockLocked || !it.skuId" v-model="it.name" :readonly="!isDispatch" class="input slim-in" style="margin-top:4px"
                 aria-label="Наименование" placeholder="Наименование">

@@ -2,7 +2,7 @@
 import ConductShipmentButton from '@/components/ConductShipmentButton.vue';
 import { isFinished } from '@/data/stockCatalog';
 import { inventoryLink } from '@/utils/inventoryLink';
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, reactive, onMounted, onUnmounted, ref, watch } from 'vue';
 import BackendBadge from '@/components/ui/BackendBadge.vue';
 import CrmSelectField from '@/components/CrmSelectField.vue';
 import { useFormatters } from '@/composables/useFormatters';
@@ -22,6 +22,7 @@ const phases = ['Клиент', 'Сделка', 'Предложение', 'За�
 const readSelection = () => new URLSearchParams(location.hash.split('?')[1]).get('id');
 const selectedId = ref(readSelection() || (ui.activeWork?.kind === 'journey' && ui.activeWork.id) || null);
 const editor = ref(null);
+const creatingQuoteItems = reactive(new Set());
 const form = ref({});
 const error = ref('');
 const feedback = ref('');
@@ -52,6 +53,7 @@ const journeys = computed(() => {
 });
 
 function closeEditor() {
+  creatingQuoteItems.clear();
   editor.value = null;
   form.value = {};
   error.value = '';
@@ -142,7 +144,7 @@ function run(action) {
 
 const savingEditor = ref(false);
 async function saveEditor() {
-  if (savingEditor.value) return;
+  if (savingEditor.value || creatingQuoteItems.size) return;
   const savedEditor = editor.value;
   const id = journey.value?.id;
   const value = { ...form.value };
@@ -373,7 +375,8 @@ function skuChanged(line) {
           </div>
           <div v-else-if="editor === 'quote'" class="quote-form">
             <div v-for="(line, index) in form.items" :key="index" class="quote-line">
-              <CrmSelectField v-model="line.sku" label="Товар" :options="skuOptions" placeholder="Выберите товар" searchable required @change="skuChanged(line)" />
+              <CrmSelectField v-model="line.sku" label="Товар" :options="skuOptions" placeholder="Выберите товар" searchable required :create-collection="canEditCollection('skus') ? 'skus' : ''"
+                :create-initial="{ type: 'FINISHED' }" @busy-change="$event ? creatingQuoteItems.add(line) : creatingQuoteItems.delete(line)" @change="skuChanged(line)" />
               <label class="field">Упаковки<input v-model="line.packs" class="input" type="number" min="1" required /></label>
               <label class="field">Цена упаковки, сом<input v-model="line.price" class="input" type="number" min="0.01" step="0.01" required /></label>
               <button v-if="form.items.length > 1" type="button" class="btn slim ghost" :aria-label="`Убрать позицию ${index + 1}`" @click="form.items.splice(index, 1)">Убрать</button>
@@ -404,7 +407,7 @@ function skuChanged(line) {
           </div>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>
           <div class="actionbar form-actions">
-            <button type="submit" class="btn primary" :disabled="savingEditor">{{ editor === 'quote' ? 'Сохранить черновик' : 'Сохранить' }}</button>
+            <button type="submit" class="btn primary" :disabled="savingEditor || creatingQuoteItems.size > 0">{{ editor === 'quote' ? 'Сохранить черновик' : 'Сохранить' }}</button>
             <button type="button" class="btn ghost" @click="closeEditor">Отмена</button>
           </div>
         </form>

@@ -18,6 +18,7 @@ import { REQUISITE_FIELDS } from '@/data/requisites';
 
 const props = defineProps({
   recipeOnly: Boolean,
+  requireServer: Boolean,
   coll: { type: String, required: true },     // farms, leads, deals…
   initialValues: { type: Object, default: () => ({}) },
   record: { type: Object, default: null },    // непусто — режим редактирования
@@ -71,6 +72,8 @@ const ENUM_FIELD = {
   status: () => statusOptions(props.coll, db.data[props.coll] || [], props.coll === 'pilots' ? db.data.pilotStages : []),
 };
 function listKeyFor(key) {
+  if (props.coll === 'skus' && ['unit', 'category'].includes(key)) return undefined;
+  if (referenceTable(key)) return undefined;
   return crmDictionaryKey(props.coll, key);
 }
 function referenceTable(key) {
@@ -148,7 +151,7 @@ const invoiceClient = computed(() => props.coll === 'invoices' &&
   db.farms.some((row) => String(row.id) === form.value.farmId && canSeeFarm(row)));
 
 function canCreateReference(coll) {
-  return props.allowReferenceCreate && ['farms', 'skus'].includes(coll) && canEditCollection(coll);
+  return props.allowReferenceCreate && Boolean(coll) && canEditCollection(coll);
 }
 
 function createReference(coll, key, item = null) {
@@ -397,7 +400,7 @@ async function save() {
     }
     if (props.record?._updatedAt) rec._expectedRev = props.record._updatedAt;
     const isInvoice = props.coll === 'invoices';
-    const result = await db.importCollection(props.coll, [rec], 'merge', isInvoice);
+    const result = await db.importCollection(props.coll, [rec], 'merge', isInvoice, props.requireServer);
     if (isInvoice && db.serverOnline) await db.pullCrmState();
     emit('saved', result?.records?.[0] || rec);
     emit('close');
@@ -439,7 +442,7 @@ async function removeRecord() {
           <legend>Компоненты на одну готовую упаковку</legend>
           <p class="mini">Для пасты укажите кг на одну упаковку. Для тары и этикеток — количество в штуках.</p>
           <div v-for="(item, index) in components" :key="itemKey(item)" class="item">
-            <CrmSelectField v-model="item.sku" label="Компонент" :options="componentOptions" searchable />
+            <CrmSelectField v-model="item.sku" label="Компонент" :options="componentOptions" searchable :create-collection="canCreateReference('skus') ? 'skus' : ''" :create-initial="{ type: RAW }" @busy-change="setDictionaryBusy(item, $event)" />
             <label>Расход на упаковку <input v-model="item.qty" class="input" inputmode="decimal" /></label>
             <button type="button" class="btn slim ghost" @click="components.splice(index, 1)">Убрать</button>
           </div>
@@ -488,7 +491,7 @@ async function removeRecord() {
           </button>
         </div>
         <CrmRowModal v-if="linkedDraft" inline class="wide linked-editor" :coll="linkedDraft.coll" :key="linkedDraft.record?.id || linkedDraft.coll" :record="linkedDraft.record"
-          :initial-values="linkedInitial" :recipe-only="Boolean(linkedDraft.recipe)" :allow-reference-create="false" @saved="referenceSaved" @close="closeReference" />
+          :initial-values="linkedInitial" :recipe-only="Boolean(linkedDraft.recipe)" :allow-reference-create="false" require-server @saved="referenceSaved" @close="closeReference" />
         <div v-if="error" class="err" role="alert">{{ error }}</div>
       </div>
       <div class="foot">

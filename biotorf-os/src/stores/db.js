@@ -698,7 +698,7 @@ export const useDbStore = defineStore('db', {
         return Object.fromEntries(headers.map((h, i) => [h, r[i].trim()]));
       }).filter((o) => Object.values(o).some((v) => v !== ''));
     },
-    async importCollection(coll, records, mode = 'merge', manual = false) {
+    async importCollection(coll, records, mode = 'merge', manual = false, requireServer = false) {
       if (!SYNC_COLLECTIONS.includes(coll)) throw new Error('Неизвестная таблица: ' + coll);
       if (!Array.isArray(records) || !records.length) throw new Error('Пустой набор данных для импорта');
       const prepared = records.map((raw) => {
@@ -718,7 +718,8 @@ export const useDbStore = defineStore('db', {
             && !apiOn() && !(await checkApi())) {
           throw new Error('Для завершения выпуска нужна связь с сервером.');
         }
-        if (!apiOn() && prepared.some((row) => !row.id)) await checkApi();
+        if (!apiOn() && (requireServer || prepared.some((row) => !row.id))) await checkApi({ force: requireServer });
+        if (requireServer && !apiOn()) throw new Error('Сервер недоступен. Запись в общей базе не сохранена.');
         if (!apiOn() && mode === 'replace') throw new Error('Для замены таблицы требуется подключение к серверу.');
         const pending = this.crmSync.pending[coll];
         if (apiOn() && (mode === 'replace' ? pending.size : prepared.some((row) => pending.has(row.id)))) {
@@ -801,7 +802,7 @@ export const useDbStore = defineStore('db', {
     async addListItem(listKey, value) {
       const label = String(value ?? '').trim();
       if (!label) throw new Error('Введите значение для справочника.');
-      if (!apiOn() && !(await checkApi())) throw new Error('Сервер недоступен. Значение не сохранено в общем справочнике.');
+      if (!apiOn() && !(await checkApi({ force: true }))) throw new Error('Сервер недоступен. Значение не сохранено в общем справочнике.');
       const shared = await crmApi.addOptions({ [listKey]: [label] });
       this.mergeListOptions(shared);
       return (shared[listKey] || []).find((v) => dictionaryKey(v) === dictionaryKey(label)) || label;
@@ -873,16 +874,16 @@ export const useDbStore = defineStore('db', {
     retryCrmSync() {
       return hasCrmChanges(this.crmSync) ? this.pushCrmState() : this.pullCrmState();
     },
-    pullCrmState({ discardPending = false, forceHealth = false } = {}) {
+    pullCrmState({ discardPending = false, forceHealth = false, rejectUnauthorized = false } = {}) {
       return serializeCrm(this.crmSync, async () => {
         if (!(await checkApi({ force: forceHealth }))) {
           this.serverOnline = false;
           if (hasCrmChanges(this.crmSync)) this.queueCrmSync();
           return false;
         }
-        this.serverOnline = true;
         try {
           const state = await crmApi.getState();
+          this.serverOnline = true;
           this.crmSync.supportsDelta = state._delta === true;
           if (discardPending) for (const changes of Object.values(this.crmSync.pending)) changes.clear();
           acceptCrmState(this.crmSync, this.data, state, SYNC_COLLECTIONS);
@@ -892,7 +893,9 @@ export const useDbStore = defineStore('db', {
           if (!discardPending) this.queueCrmSync();
           return true;
         } catch (error) {
+          this.serverOnline = false;
           this.crmSyncError = error.message;
+          if (rejectUnauthorized && error.status === 401) throw error;
           return false;
         }
       });

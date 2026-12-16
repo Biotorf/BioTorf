@@ -35,7 +35,8 @@ import time
 # ── конфигурация ─────────────────────────────────────────────────────────────
 AUTH_SECRET = os.environ.get("AUTH_SECRET", "").strip()
 AUTH_PASSWORD = os.environ.get("AUTH_PASSWORD", "").strip()
-AUTH_TOKEN_TTL = int(os.environ.get("AUTH_TOKEN_TTL", "43200") or 43200)  # 12 ч
+DEFAULT_AUTH_TOKEN_TTL = 7 * 24 * 60 * 60
+AUTH_TOKEN_TTL = int(os.environ.get("AUTH_TOKEN_TTL") or DEFAULT_AUTH_TOKEN_TTL)
 DEV_MODE = os.environ.get("DEV_MODE", "").strip().lower() in ("1", "true", "yes", "on")
 
 ROLES = {
