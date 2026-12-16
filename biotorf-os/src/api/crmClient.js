@@ -44,3 +44,14 @@ export const crmApi = {
     req(`/api/crm/${coll}/import`, { method: 'POST', body: JSON.stringify({ records, mode, manual }) }),
   wipeCollection: (coll) => req(`/api/crm/${coll}`, { method: 'DELETE' }),
 };
+
+export const testerApi = {
+  tables: () => req('/api/tester/tables'),
+  records: (table) => req('/api/tester/tables/' + encodeURIComponent(table)),
+  save: (table, id, record) => req(testerRecordPath(table, id), { method: 'PUT', body: JSON.stringify(record) }),
+  remove: (table, id) => req(testerRecordPath(table, id), { method: 'DELETE' }),
+};
+
+function testerRecordPath(table, id) {
+  return '/api/tester/tables/' + [table, id].map(encodeURIComponent).join('/');
+}

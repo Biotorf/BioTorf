@@ -24,6 +24,7 @@ export const authState = reactive({
   // null = ещё не проверяли; true = сервер требует токен; false = DEV_MODE
   required: null,
   hasUsers: true,
+  testerMode: false,
 });
 
 export function authToken() { return authState.token; }
@@ -125,6 +126,7 @@ export function applySession(data) {
   authState.user = {
     login: data.user, name: data.name || data.user,
     role: data.role, roleName: data.roleName, roles: data.roles,
+    accountRole: data.accountRole, workspaceMode: data.workspaceMode, workspaceUrl: data.workspaceUrl,
   };
   authState.required = true;
   localStorage.setItem(TOKEN_KEY, data.token);
@@ -148,6 +150,7 @@ export async function checkAuthRequired() {
     const info = await resp.json();
     if (typeof info?.authRequired !== "boolean") throw new Error("Некорректный ответ сервера");
     authState.hasUsers = !!info.hasUsers;
+    authState.testerMode = info.testerMode === true;
     authState.required = !!(info && info.authRequired);
     if (!authState.required) {
       authState.user = authState.user || { login: 'dev', name: 'Разработчик', role: 'director', roleName: 'Генеральный директор' };

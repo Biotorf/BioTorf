@@ -233,6 +233,7 @@ const currentView = computed(() => views[ui.view] || views.dashboard);
     <main class="main">
       <AppTopbar :server-responding="serverResponding" :session-seconds="secondsLeft" :session-ends-at="expiresAt" @start-training="startTraining" />
       <div class="content">
+        <p v-if="authState.user?.workspaceMode === 'tester'" class="note" role="status">Тестовая база. Данные могут сброситься при перезапуске тестового сервера.</p>
         <p v-if="connectionError" class="note" role="status">
           Сервер временно недоступен. CRM восстанавливает подключение автоматически.
           <button type="button" class="btn slim" @click="connect">Повторить сейчас</button>

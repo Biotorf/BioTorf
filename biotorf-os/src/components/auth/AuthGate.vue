@@ -64,7 +64,7 @@ async function submit() {
     <form class="gate-card" @submit.prevent="submit">
       <div class="gate-brand"><span class="brand-mark">🌱</span><strong>BIOTORF BUSINESS OS</strong></div>
 
-      <h2>{{ mode === 'login' ? 'Вход для сотрудников' : 'Регистрация сотрудника' }}</h2>
+      <h2>{{ authState.testerMode ? 'Вход в режим тестера' : mode === 'login' ? 'Вход для сотрудников' : 'Регистрация сотрудника' }}</h2>
       <p v-if="firstRun && mode === 'register'" class="gate-note ok">
         В системе пока нет ни одного аккаунта. Первый зарегистрированный
         сотрудник автоматически станет <b>генеральным директором</b> и сможет
@@ -99,11 +99,11 @@ async function submit() {
         {{ busy ? 'Проверка…' : (mode === 'login' ? 'Войти' : 'Зарегистрироваться') }}
       </button>
 
-      <button v-if="!firstRun" class="btn ghost gate-switch" type="button"
+      <button v-if="!firstRun && !authState.testerMode" class="btn ghost gate-switch" type="button"
               @click="switchMode(mode === 'login' ? 'register' : 'login')">
         {{ mode === 'login' ? 'Нет аккаунта? Регистрация' : 'Уже есть аккаунт? Вход' }}
       </button>
-      <button v-else-if="mode === 'login'" class="btn ghost gate-switch" type="button" @click="switchMode('register')">
+      <button v-else-if="firstRun && mode === 'login'" class="btn ghost gate-switch" type="button" @click="switchMode('register')">
         Зарегистрировать генерального директора →
       </button>
     </form>

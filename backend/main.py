@@ -44,6 +44,19 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 from pydantic import AwareDatetime, BaseModel, Field, StrictBool
 
+TESTER_MODE = os.environ.get("CRM_TESTER_MODE") == "1"
+if TESTER_MODE:
+    if os.environ.get("DB_BACKEND") != "sqlite" or os.environ.get("DATABASE_URL"):
+        raise RuntimeError("Режим тестера требует отдельный экземпляр с SQLite без DATABASE_URL.")
+    if not os.environ.get("CRM_PROGRAMMER_LOGIN", "").strip() or len(os.environ.get("AUTH_PASSWORD", "")) < 12:
+        raise RuntimeError("Настройте CRM_PROGRAMMER_LOGIN и отдельный пароль тестера длиной от 12 символов.")
+    tester_directory = tempfile.TemporaryDirectory(prefix="biotorf-tester-")
+    os.environ["DB_PATH"] = str(Path(tester_directory.name) / "sandbox.sqlite")
+    os.environ["MEDIA_DIR"] = str(Path(tester_directory.name) / "media")
+    os.environ["FARMS_FILE"] = str(Path(tester_directory.name) / "farms.json")
+    os.environ["AUTH_SECRET"] = secrets.token_urlsafe(48)
+    os.environ["DEV_MODE"] = "0"
+
 import auth
 import farms_index
 import db as store
@@ -66,6 +79,9 @@ import record_photos
 import users
 import whatsapp_client
 import whatsapp_templates
+import tester_tools
+
+PROGRAMMER_LOGIN = users.norm_login(os.environ.get("CRM_PROGRAMMER_LOGIN", ""))
 
 # Единая точка логирования вместо print(): уровень настраивается переменной
 # LOG_LEVEL (по умолчанию INFO; в проде можно поставить WARNING).
@@ -187,6 +203,8 @@ app = FastAPI(title="BIOTORF Business OS · Comms API", version="0.2.0")
 app.include_router(record_photos.router)
 app.include_router(department_tasks.router)
 app.include_router(manufacturing_api.router)
+if TESTER_MODE:
+    app.include_router(tester_tools.router)
 
 
 def _ensure_channels_schema():
@@ -328,6 +346,16 @@ async def auth_middleware(request: Request, call_next):
     """
     t0 = time.perf_counter()
     path = request.url.path
+    if TESTER_MODE and request.method != "OPTIONS":
+        if path.startswith(("/webhooks/", "/api/internal/")) or (
+            request.method not in {"GET", "HEAD"} and (
+                path.startswith(("/api/channels", "/api/channel-accounts"))
+                or path.startswith(("/api/comms/", "/api/chat/")) and path.rsplit("/", 1)[-1] in {
+                    "send", "send-to", "send-voice", "delivered"
+                }
+            )
+        ):
+            return JSONResponse(status_code=403, content={"detail": "Внешние интеграции отключены в режиме тестера."})
     if not _schema_ready[0]:
         # Ленивая инициализация схемы (запуск без lifespan-событий). В PG-режиме
         # она не должна вешать запрос: при недоступной базе _ensure_schema()
@@ -417,6 +445,10 @@ async def _auth_middleware_inner(request: Request, call_next, path: str):
                     "detail": "Ваша роль изменена администратором — войдите заново"})
             request.state.user_name = live.get("name")
     request.state.role = payload["role"]
+    if TESTER_MODE:
+        if request.state.user != PROGRAMMER_LOGIN or request.state.role != "director":
+            return JSONResponse(status_code=403, content={"detail": "Режим тестера доступен программисту."})
+        request.state.tester = True
     if request.state.user == "worker":
         worker_reads = {"/api/channels/telegram/accounts", "/api/channels/telegram/secrets", "/api/comms/outbox"}
         allowed = ((request.method == "GET" and (path in worker_reads or path.startswith("/api/media/"))) or
@@ -498,6 +530,19 @@ def auth_login(body: LoginIn, request: Request):
       3) защита от перебора: не более 10 неудачных попыток в минуту на IP.
     """
     ip = request.client.host if request.client else "?"
+    if TESTER_MODE:
+        login = users.norm_login(body.user)
+        if login != PROGRAMMER_LOGIN or not auth.check_password(body.password):
+            _throttle(ip, ok=False)
+            raise HTTPException(401, "Неверный логин или пароль")
+        if not users.get(login):
+            users.register(login, "Программист", body.password)
+        res = users.authenticate(login, body.password)
+        if not res or res.get("role") != "director":
+            raise HTTPException(403, "Тестовый аккаунт программиста недоступен.")
+        _throttle(ip, ok=True)
+        return {**res, "accountRole": "programmer", "workspaceMode": "tester",
+                "workspaceUrl": os.environ.get("CRM_DIRECTOR_URL", "")}
     res = users.authenticate(body.user, body.password)
     if res is None and users.count() == 0 and auth.AUTH_PASSWORD:
         legacy = auth.login(body.user, body.password)
@@ -519,6 +564,9 @@ def auth_login(body: LoginIn, request: Request):
                 "expiresIn": auth.AUTH_TOKEN_TTL, "roles": auth.ROLES}
     _throttle(ip, ok=True)
     log.info("[auth] вход: %s role=%s", res["user"], res["role"])
+    if not res.get("tempAdmin") and res["role"] == "director" and res["user"] == PROGRAMMER_LOGIN:
+        res.update(accountRole="programmer", workspaceMode="director",
+                   workspaceUrl=os.environ.get("CRM_TESTER_URL", ""))
     return res
 
 
@@ -531,6 +579,8 @@ def auth_register(body: RegisterIn, request: Request):
     доступ к данным закрыт, пока директор не выдаст роль в разделе
     «Сотрудники» (PUT /api/users/{login}/role).
     """
+    if TESTER_MODE:
+        raise HTTPException(403, "Для тестера используйте настроенный логин программиста.")
     ip = request.client.host if request.client else "?"
     code, payload = users.register(body.user, body.name or "", body.password)
     if code != 201:
@@ -656,7 +706,7 @@ def startup():
                         "смените пароль = аннулируются все токены. Лучше задать отдельный AUTH_SECRET")
     else:
         log.info("[auth] DEV_MODE: авторизация API ослаблена (только локальная разработка!)")
-    if not store.IS_POSTGRES:
+    if not store.IS_POSTGRES and not TESTER_MODE:
         _refresh_channel_status()
 
 
@@ -2275,7 +2325,11 @@ class RoleIn(BaseModel):
 def users_list(request: Request):
     """Список сотрудников (без хешей паролей). Может смотреть любой
     авторизованный, включая ожидающих подтверждения."""
-    return {"items": users.list_all(),
+    items = users.list_all()
+    for item in items:
+        if item["login"] == PROGRAMMER_LOGIN and item["role"] == "director":
+            item["accountRole"] = "programmer"
+    return {"items": items,
             "roles": auth.ROLES,
             "canManage": getattr(request.state, "role", "") == "director"}
 
@@ -2388,7 +2442,8 @@ def health():
         # authRequired: фронт показывает экран входа; hasUsers — что на нём
         # предложить «зарегистрировать первого сотрудника (гендиректора)»
         "authRequired": auth_required,
-        "hasUsers": (n_users or 0) > 0,
+        "hasUsers": TESTER_MODE or (n_users or 0) > 0,
+        "testerMode": TESTER_MODE,
         "devMode": bool(auth.DEV_MODE)})
 
 

@@ -1,0 +1,37 @@
+services:
+  - type: web
+    name: biotorf-tester-api
+    runtime: docker
+    plan: free
+    branch: main
+    dockerfilePath: ./backend/Dockerfile.render
+    dockerContext: ./backend
+    healthCheckPath: /health
+    envVars:
+      - key: CRM_TESTER_MODE
+        value: "1"
+      - key: DB_BACKEND
+        value: sqlite
+      - key: CRM_PROGRAMMER_LOGIN
+        sync: false
+      - key: AUTH_PASSWORD
+        sync: false
+      - key: CRM_DIRECTOR_URL
+        sync: false
+
+  - type: web
+    name: biotorf-tester
+    runtime: static
+    branch: main
+    rootDir: biotorf-os
+    buildCommand: npm ci && npm run build
+    staticPublishPath: ./dist
+    routes:
+      - type: rewrite
+        source: /*
+        destination: /index.html
+    envVars:
+      - key: VITE_COMMS_API
+        sync: false
+      - key: VITE_API_URL
+        sync: false

@@ -103,7 +103,7 @@ onMounted(load);
                 <option value="pending">⏳ Ожидает подтверждения</option>
                 <option v-for="(label, key) in roles" :key="key" :value="key">{{ label }}</option>
               </select>
-              <span v-else>{{ roles[u.role] || u.role }}</span>
+              <span v-else>{{ u.accountRole === 'programmer' ? 'Программист' : roles[u.role] || u.role }}</span>
             </td>
             <td>
               <span v-if="u.role === 'pending'" class="pill amber">ожидает</span>
