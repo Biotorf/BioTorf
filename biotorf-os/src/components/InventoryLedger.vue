@@ -164,6 +164,7 @@ function sameLot(line, balance) {
 const visibleEvents = computed(() => events.value.filter((event) =>
   (!selectedBalance.value || event.lines?.some((line) => sameLot(line, selectedBalance.value))) &&
   includesQuery([eventLabel(event), event.reference, event.orderId, event.createdBy, event.source?.id,
+    sourceNumber(event), db.orderById(event.orderId)?.number, db.orderById(event.orderId)?.num,
     ...(event.lines || []).flatMap((line) => [labelSku(line.sku), line.sku, line.lot, line.warehouse])])));
 const knownWarehouses = [RAW_WAREHOUSE, FINISHED_WAREHOUSE];
 const knownLots = computed(() => [...new Set(balances.value.map((row) => row.lot))]);
