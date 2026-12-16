@@ -1,9 +1,16 @@
 <script setup>
+import ServerStatusDot from '@/components/ui/ServerStatusDot.vue';
+import SessionCountdown from '@/components/auth/SessionCountdown.vue';
 import { computed } from 'vue';
 import { useUiStore } from '@/stores/ui';
 import MiniProfile from '@/components/auth/MiniProfile.vue';
 import ThemeToggle from '@/components/ui/ThemeToggle.vue';
 
+defineProps({
+  serverResponding: Boolean,
+  sessionSeconds: { type: Number, default: null },
+  sessionEndsAt: { type: Number, default: null },
+});
 const emit = defineEmits(['start-training']);
 const ui = useUiStore();
 const navigation = [
@@ -19,13 +26,14 @@ const searchable = computed(() => ['orders', 'pilots'].includes(ui.view));
   <header class="topbar">
     <nav v-if="section" class="section-nav" :aria-label="section.name">
       <a v-for="[key, label] in section.views" :key="key" :href="'#/' + key"
-         :aria-current="ui.view === key ? 'page' : undefined">{{ label }}</a>
+         :aria-current="ui.view === key ? 'page' : undefined">{{ label }}<ServerStatusDot :online="serverResponding" /></a>
     </nav>
     <label v-if="searchable" class="search">
       <span aria-hidden="true">⌕</span>
       <input v-model="ui.search" type="search" aria-label="Поиск по разделу" placeholder="Поиск по разделу" />
     </label>
     <div class="topright profile">
+      <SessionCountdown :seconds="sessionSeconds" :ends-at="sessionEndsAt" />
       <button type="button" class="btn slim training-trigger" @click="emit('start-training', $event)">Обучение</button>
       <ThemeToggle />
       <MiniProfile />

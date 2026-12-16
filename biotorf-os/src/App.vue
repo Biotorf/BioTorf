@@ -1,13 +1,15 @@
 <script setup>
-import { computed, nextTick, provide, ref, defineAsyncComponent, markRaw, onMounted, onBeforeUnmount } from 'vue';
+import { computed, nextTick, provide, ref, defineAsyncComponent, markRaw, onMounted, onBeforeUnmount, watch } from 'vue';
 import { useUiStore } from '@/stores/ui';
 import { useDbStore } from '@/stores/db';
 import AppSidebar from '@/components/layout/AppSidebar.vue';
 import AppTopbar from '@/components/layout/AppTopbar.vue';
 import GuidedTraining from '@/components/onboarding/GuidedTraining.vue';
 import AppModal from '@/components/ui/AppModal.vue';
+import SessionCountdown from '@/components/auth/SessionCountdown.vue';
 import AuthGate from '@/components/auth/AuthGate.vue';
-import { authState, checkAuthRequired, isAuthed, logout } from '@/api/authClient';
+import { apiState } from '@/api/commsClient';
+import { authState, checkAuthRequired, isAuthed, logout, sessionExpiresAt } from '@/api/authClient';
 
 const ui = useUiStore();
 const db = useDbStore();
@@ -29,6 +31,35 @@ async function closeTraining() {
 }
 const pending = computed(() => authState.user?.role === 'pending');
 
+const sessionDialog = ref(null);
+const expiredNotice = ref(false);
+const clock = ref(Date.now());
+const networkOnline = ref(navigator.onLine);
+const serverResponding = computed(() => networkOnline.value && apiState.online);
+const expiresAt = computed(() => sessionExpiresAt());
+const secondsLeft = computed(() => expiresAt.value === null ? null
+  : Math.max(0, Math.ceil((expiresAt.value - clock.value) / 1000)));
+let sessionTimer;
+
+function updateSessionClock() {
+  clock.value = Date.now();
+  if (secondsLeft.value === 0 && authState.token) sessionExpired();
+}
+
+function networkChanged() {
+  networkOnline.value = navigator.onLine;
+  if (networkOnline.value) reconnectOnReturn();
+}
+
+watch(sessionDialog, (dialog) => {
+  if (dialog && !dialog.open) dialog.showModal();
+}, { flush: 'post' });
+
+function dismissSessionNotice() {
+  expiredNotice.value = false;
+  nextTick(() => document.getElementById('auth-user')?.focus());
+}
+
 const connecting = ref(true);
 const connectionError = ref(false);
 const hasConnected = ref(false);
@@ -49,16 +80,19 @@ function connect() {
       if (!authChecked.value) await checkAuthRequired();
       authChecked.value = true;
       if (!isAuthed() || pending.value) return;
+      const token = authState.token;
       for (let attempt = 0; attempt < 3 && mounted; attempt += 1) {
         try {
-          if (await db.pullCrmState({ forceHealth: true, rejectUnauthorized: true })) {
+          const synced = await db.pullCrmState({ forceHealth: true, rejectUnauthorized: true });
+          if (token !== authState.token) return;
+          if (synced) {
             hasConnected.value = true;
             connectionError.value = false;
             return;
           }
         } catch (error) {
           if (error.status === 401) {
-            sessionExpired();
+            if (token === authState.token) sessionExpired();
             return;
           }
           throw error;
@@ -78,37 +112,55 @@ function connect() {
 }
 
 function reconnectOnReturn() {
+  updateSessionClock();
   if (!document.hidden && isAuthed() && !pending.value) void connect();
 }
 
 onMounted(() => {
   mounted = true;
   if (authState.user) ui.applySession(authState.user);
+  updateSessionClock();
+  sessionTimer = window.setInterval(updateSessionClock, 1000);
   void connect();
   window.addEventListener('focus', reconnectOnReturn);
-  window.addEventListener('online', reconnectOnReturn);
+  window.addEventListener('online', networkChanged);
+  window.addEventListener('offline', networkChanged);
+  window.addEventListener('biotorf-session-expired', sessionExpired);
   document.addEventListener('visibilitychange', reconnectOnReturn);
 });
 onBeforeUnmount(() => {
   mounted = false;
   clearTimeout(retryTimer);
   window.removeEventListener('focus', reconnectOnReturn);
-  window.removeEventListener('online', reconnectOnReturn);
+  window.removeEventListener('online', networkChanged);
+  window.removeEventListener('offline', networkChanged);
+  window.removeEventListener('biotorf-session-expired', sessionExpired);
+  clearInterval(sessionTimer);
   document.removeEventListener('visibilitychange', reconnectOnReturn);
 });
 
 function onSession() {
+  expiredNotice.value = false;
+  updateSessionClock();
   ui.applySession(authState.user);
   authChecked.value = true;
   if (pending.value) {
     ui.openMyProfile();
   } else {
     connecting.value = true;
-    void connect();
+    if (connectionAttempt) void connectionAttempt.then(() => connect());
+    else void connect();
   }
 }
 
 function sessionExpired() {
+  if (!authState.token) return;
+  expiredNotice.value = true;
+  authState.required = true;
+  endSession();
+}
+
+function endSession() {
   clearTimeout(retryTimer);
   connecting.value = false;
   connectionError.value = false;
@@ -170,15 +222,16 @@ const currentView = computed(() => views[ui.view] || views.dashboard);
     <section class="panel pending-box">
       <h1>Ожидается подтверждение доступа</h1>
       <p>Генеральный директор должен назначить вам рабочую роль. Пока можно заполнить свой профиль.</p>
+      <p><SessionCountdown :seconds="secondsLeft" :ends-at="expiresAt" /></p>
       <button class="btn primary" @click="ui.openMyProfile()">Мой профиль</button>
-      <button class="btn ghost" @click="sessionExpired">Выйти</button>
+      <button class="btn ghost" @click="endSession">Выйти</button>
     </section>
     <AppModal />
   </main>
   <div v-else class="shell" :inert="trainingOpen">
-    <AppSidebar />
+    <AppSidebar :server-responding="serverResponding" />
     <main class="main">
-      <AppTopbar @start-training="startTraining" />
+      <AppTopbar :server-responding="serverResponding" :session-seconds="secondsLeft" :session-ends-at="expiresAt" @start-training="startTraining" />
       <div class="content">
         <p v-if="connectionError" class="note" role="status">
           Сервер временно недоступен. CRM восстанавливает подключение автоматически.
@@ -196,9 +249,19 @@ const currentView = computed(() => views[ui.view] || views.dashboard);
     <AppModal />
     <GuidedTraining v-if="trainingOpen" @close="closeTraining" />
   </div>
+  <dialog v-if="expiredNotice" ref="sessionDialog" class="session-dialog panel" aria-labelledby="expired-session-title"
+    @cancel.prevent="dismissSessionNotice">
+    <h2 id="expired-session-title">Сессия завершена</h2>
+    <p>Войдите в аккаунт снова, чтобы продолжить работу в CRM.</p>
+    <button class="btn primary" type="button" autofocus @click="dismissSessionNotice">Перейти ко входу</button>
+  </dialog>
 </template>
 
 <style scoped>
+.session-dialog { width: min(420px, calc(100vw - 32px)); padding: 24px; }
+.session-dialog h2 { margin-top: 0; }
+.session-dialog p { margin-block: 12px 20px; }
+.session-dialog::backdrop { background: rgb(0 0 0 / 48%); }
 .boot{min-height:100vh;display:grid;place-items:center;color:#729e8e;font-size:13px}
 .pending{min-height:100vh;display:grid;place-items:center;padding:20px}
 .pending-box{max-width:480px;padding:24px}

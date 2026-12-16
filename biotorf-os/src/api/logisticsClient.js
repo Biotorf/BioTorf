@@ -5,13 +5,15 @@
 import { COMMS_API_URL, checkApi } from './commsClient';
 
 async function req(path, options = {}) {
-  const { authHeaders } = await import('./authClient');
+  const { authHeaders, authToken, rejectSession } = await import('./authClient');
+  const token = authToken();
   const resp = await fetch(COMMS_API_URL + path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(options.headers || {}) },
     signal: AbortSignal.timeout(5000),
   });
   if (!resp.ok) {
+    rejectSession(resp.status, token);
     const data = await resp.json().catch(() => null);
     throw new Error(typeof data?.detail === 'string' ? data.detail : `Ошибка API логистики (HTTP ${resp.status}).`);
   }

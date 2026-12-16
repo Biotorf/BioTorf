@@ -5,13 +5,15 @@
 import { COMMS_API_URL, checkApi } from './commsClient';
 
 async function req(path, options = {}) {
-  const { authHeaders } = await import('./authClient');
+  const { authHeaders, authToken, rejectSession } = await import('./authClient');
+  const token = authToken();
   const resp = await fetch(COMMS_API_URL + path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(options.headers || {}) },
     signal: AbortSignal.timeout(8000),
   });
   if (!resp.ok) {
+    rejectSession(resp.status, token);
     const data = await resp.json().catch(() => ({}));
     const detail = typeof data.detail === 'string' ? data.detail : data.detail?.message;
     const error = new Error(`CRM API ${resp.status}: ${detail || resp.statusText}`);

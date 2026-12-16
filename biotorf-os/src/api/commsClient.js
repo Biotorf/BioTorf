@@ -1,3 +1,5 @@
+import { reactive } from 'vue';
+
 // Клиент бэкенда коммуникаций (backend/, FastAPI + SQLite, порт 8787).
 //
 // Фронтенд работает в двух режимах:
@@ -33,20 +35,22 @@ function resolveApiUrl() {
 export const COMMS_API_URL = resolveApiUrl();
 
 // Флаг включается после успешного /health (см. checkApi)
-export const apiState = { online: false };
+export const apiState = reactive({ online: false });
 export function apiEnabled() {
   return apiState.online;
 }
 
 async function req(path, { signal, timeout = 8000, ...options } = {}) {
   // JWT авторизованного сотрудника (см. authClient); в DEMO-режиме пусто
-  const { authHeaders } = await import('./authClient');
+  const { authHeaders, authToken, rejectSession } = await import('./authClient');
+  const token = authToken();
   const resp = await fetch(COMMS_API_URL + path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(options.headers || {}) },
     signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout),
   });
   if (!resp.ok) {
+    rejectSession(resp.status, token);
     const raw = await resp.text();
     let detail;
     try { detail = JSON.parse(raw).detail; } catch { /* ответ прокси может быть не JSON */ }

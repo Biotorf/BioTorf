@@ -77,7 +77,7 @@ async function submit() {
 
       <div class="field">
         <label>Логин</label>
-        <input v-model="user" class="input" autocomplete="username" placeholder="например, ivanov" />
+        <input id="auth-user" v-model="user" class="input" autocomplete="username" placeholder="например, ivanov" />
       </div>
       <div v-if="mode === 'register'" class="field">
         <label>Имя сотрудника <span class="text-muted">(необязательно)</span></label>

@@ -1,12 +1,14 @@
 import { COMMS_API_URL } from './commsClient';
 
 async function request(options = {}, path = '') {
-  const { authHeaders } = await import('./authClient');
+  const { authHeaders, authToken, rejectSession } = await import('./authClient');
+  const token = authToken();
   const response = await fetch(COMMS_API_URL + '/api/inventory' + path, {
     ...options,
     headers: { 'Content-Type': 'application/json', ...authHeaders() },
     signal: AbortSignal.timeout(8000),
   });
+  rejectSession(response.status, token);
   const data = await response.json().catch(() => null);
   if (response.status === 404 || response.status === 405 ||
       (response.ok && (!Array.isArray(data?.balances) || !Array.isArray(data?.events)))) {
@@ -30,24 +32,28 @@ export const inventoryApi = {
 };
 
 export async function listStockMovements(offset, limit = 150) {
-  const { authHeaders } = await import('./authClient');
+  const { authHeaders, authToken, rejectSession } = await import('./authClient');
+  const token = authToken();
   const query = new URLSearchParams({ offset, limit });
   const response = await fetch(COMMS_API_URL + '/api/inventory/movements?' + query, {
     headers: authHeaders(),
     signal: AbortSignal.timeout(8000),
   });
+  rejectSession(response.status, token);
   if (!response.ok) throw new Error('Не удалось загрузить предыдущие складские движения.');
   return response.json();
 }
 
 export async function conductShipment(collection, id) {
-  const { authHeaders } = await import('./authClient');
+  const { authHeaders, authToken, rejectSession } = await import('./authClient');
+  const token = authToken();
   const path = [collection, id].map(encodeURIComponent).join('/');
   const response = await fetch(COMMS_API_URL + '/api/inventory/dispatch/' + path, {
     method: 'POST',
     headers: authHeaders(),
     signal: AbortSignal.timeout(15000),
   });
+  rejectSession(response.status, token);
   const answer = await response.json().catch(() => null);
   if (!response.ok) throw new Error(typeof answer?.detail === 'string'
     ? answer.detail : `Не удалось провести отгрузку (HTTP ${response.status}).`);

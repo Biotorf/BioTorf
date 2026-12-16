@@ -1,7 +1,9 @@
 <script setup>
+import ServerStatusDot from '@/components/ui/ServerStatusDot.vue';
 import { watch, ref } from 'vue';
 import { useUiStore } from '@/stores/ui';
 
+defineProps({ serverResponding: Boolean });
 const ui = useUiStore();
 
 const primary = [
@@ -39,17 +41,17 @@ watch(() => ui.view, (view) => {
         :class="{ active: ui.view === key }" :aria-current="ui.view === key ? 'page' : undefined"
         @click="ui.go(key)"
       >
-        <b aria-hidden="true">{{ icon }}</b>{{ label }}
+        <b aria-hidden="true">{{ icon }}</b>{{ label }}<ServerStatusDot :online="serverResponding" />
       </button>
       <button class="more-button" type="button" aria-controls="extra-nav" :aria-expanded="more" @click="more = !more">
         <b aria-hidden="true">{{ more ? '−' : '＋' }}</b>Ещё
       </button>
     </nav>
     <nav v-if="more" id="extra-nav" class="nav extra-nav" aria-label="Дополнительные разделы">
-      <button v-for="[key, label] in extra" :key="key" :data-tour="'nav-' + key" type="button" :class="{ active: ui.view === key }" @click="ui.go(key)">{{ label }}</button>
-      <button v-if="ui.role === 'director'" type="button" :class="{ active: ui.view === 'employees' }" data-tour="nav-employees" @click="ui.go('employees')">Сотрудники и роли</button>
-      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'channels' }" data-tour="nav-channels" @click="ui.go('channels')">Каналы связи</button>
-      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'organization' }" data-tour="nav-organization" @click="ui.go('organization')">Настройки организации</button>
+      <button v-for="[key, label] in extra" :key="key" :data-tour="'nav-' + key" type="button" :class="{ active: ui.view === key }" @click="ui.go(key)">{{ label }}<ServerStatusDot :online="serverResponding" /></button>
+      <button v-if="ui.role === 'director'" type="button" :class="{ active: ui.view === 'employees' }" data-tour="nav-employees" @click="ui.go('employees')">Сотрудники и роли<ServerStatusDot :online="serverResponding" /></button>
+      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'channels' }" data-tour="nav-channels" @click="ui.go('channels')">Каналы связи<ServerStatusDot :online="serverResponding" /></button>
+      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'organization' }" data-tour="nav-organization" @click="ui.go('organization')">Настройки организации<ServerStatusDot :online="serverResponding" /></button>
       <a class="manual-entry" href="/manual.html#start" target="_blank" rel="noopener">Справка</a>
     </nav>
   </aside>

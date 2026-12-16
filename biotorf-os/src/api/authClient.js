@@ -32,6 +32,22 @@ export function authHeaders() {
   return authState.token ? { Authorization: `Bearer ${authState.token}` } : {};
 }
 
+export function sessionExpiresAt(token = authState.token) {
+  try {
+    const encoded = token?.split('.')[1]?.replaceAll('-', '+').replaceAll('_', '/');
+    const { exp } = JSON.parse(atob(encoded));
+    return Number.isFinite(exp) && exp > 0 ? exp * 1000 : null;
+  } catch {
+    return null;
+  }
+}
+
+export function rejectSession(status, token) {
+  if (status === 401 && token && token === authState.token) {
+    window.dispatchEvent(new Event('biotorf-session-expired'));
+  }
+}
+
 export function isAuthed() {
   return !!authState.token || authState.required === false;
 }
@@ -55,12 +71,14 @@ async function post(path, body) {
 
 // ── профиль своего аккаунта (/api/me/*) ──────────────────────────────────────
 async function apiFetch(path, opts = {}) {
+  const token = authState.token;
   const resp = await fetch(COMMS_API_URL + path, {
     ...opts,
     headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(opts.headers || {}) },
     signal: AbortSignal.timeout(8000),
   });
   if (!resp.ok) {
+    rejectSession(resp.status, token);
     let detail = `HTTP ${resp.status}`;
     try { detail = (await resp.json()).detail || detail; } catch { /* html */ }
     const err = new Error(detail);
