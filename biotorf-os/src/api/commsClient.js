@@ -72,7 +72,7 @@ let healthTimer = null;
 export function checkApi({ force = false } = {}) {
   if (healthPromise) return healthPromise;
   if (!force && Date.now() - healthCheckedAt < 30000) return Promise.resolve(apiState.online);
-  healthPromise ??= req('/health')
+  healthPromise ??= req('/health', { cache: 'no-store' })
     .then(() => { apiState.online = true; return true; })
     .catch(() => { apiState.online = false; return false; })
     .finally(() => { healthPromise = null; healthCheckedAt = Date.now(); });

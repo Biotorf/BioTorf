@@ -95,30 +95,13 @@ export function changeMyPassword(oldPassword, newPassword) {
   return apiFetch('/api/me/password', { method: 'POST', body: JSON.stringify({ old_password: oldPassword, new_password: newPassword }) });
 }
 
-// Успешный вход → { token, user, name, role, roleName, roles }.
-// pending-аккаунт → { pending: true, ... } — тоже сохраняем сессию (токен из
-// /auth/login для pending не выдаётся, но бэкенд пускает такого пользователя
-// в /api/me/* по его персональному токену, чтобы он заполнил профиль).
-export async function login(user, password) {
-  const data = await post('/auth/login', { user, password });
-  // всегда применяем сессию (в т.ч. pending): экран меняется сразу после
-  // нажатия «Войти», без перезагрузки страницы
-  if (data.token || data.pending) applySession(data);
-  return data;
+// App applies the returned session after AuthGate emits its success event.
+export function login(user, password) {
+  return post('/auth/login', { user, password });
 }
 
-// Регистрация сотрудника. Первый аккаунт → сразу сессия директора
-// (data.firstAccount === true, есть token). Остальные получают роль «pending»:
-// сессия применяется сразу, чтобы попасть в сервис без перезагрузки.
-export async function register(user, password, name = '') {
-  const data = await post('/auth/register', { user, password, name });
-  if (data.token) applySession(data);
-  return data;
-}
-
-// Вход сразу после регистрации (в т.ч. pending) — возвращает ответ /auth/login.
-export function loginAfterRegister(user, password) {
-  return login(user, password);
+export function register(user, password, name = '') {
+  return post('/auth/register', { user, password, name });
 }
 
 export function applySession(data) {
@@ -145,7 +128,7 @@ export function logout() {
 // «зарегистрировать первого сотрудника — он станет генеральным директором».
 export async function checkAuthRequired() {
   try {
-    const resp = await fetch(COMMS_API_URL + '/health', { signal: AbortSignal.timeout(5000) });
+    const resp = await fetch(COMMS_API_URL + '/health', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (!resp.ok) throw new Error("Не удалось проверить сервер");
     const info = await resp.json();
     if (typeof info?.authRequired !== "boolean") throw new Error("Некорректный ответ сервера");

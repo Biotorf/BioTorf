@@ -32,7 +32,8 @@ async function submit() {
   try {
     if (mode.value === 'login') {
       const res = await login(user.value.trim(), pass.value);
-      emit('session', res);
+      if (!res.token) throw new Error('Сервер не выдал сессию. Попробуйте войти снова.');
+      emit('session', res, { interactiveLogin: true });
     } else {
       const res = await register(user.value.trim(), pass.value, name.value.trim());
       if (res.firstAccount) {

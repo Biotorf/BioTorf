@@ -26,7 +26,7 @@ async function req(path, options = {}) {
 
 export const crmApi = {
   online: () => checkApi(),
-  getState: () => req('/api/crm/state'),
+  getState: () => req('/api/crm/state', { cache: 'no-store' }),
   getOptions: () => req('/api/crm/options?includePermissions=true'),
   addOptions: (options) => req('/api/crm/options', { method: 'POST', body: JSON.stringify(options) }),
   putState: (payload) => req('/api/crm/state', { method: 'PUT', body: JSON.stringify(payload) }),

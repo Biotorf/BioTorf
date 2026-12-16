@@ -9,7 +9,7 @@ import AppModal from '@/components/ui/AppModal.vue';
 import SessionCountdown from '@/components/auth/SessionCountdown.vue';
 import AuthGate from '@/components/auth/AuthGate.vue';
 import { apiState } from '@/api/commsClient';
-import { authState, checkAuthRequired, isAuthed, logout, sessionExpiresAt } from '@/api/authClient';
+import { applySession, authState, checkAuthRequired, isAuthed, logout, sessionExpiresAt } from '@/api/authClient';
 
 const ui = useUiStore();
 const db = useDbStore();
@@ -61,6 +61,8 @@ function dismissSessionNotice() {
 }
 
 const connecting = ref(true);
+const restartingAfterLogin = ref(false);
+let loginReloadTimer;
 const connectionError = ref(false);
 const hasConnected = ref(false);
 let retryTimer;
@@ -73,6 +75,7 @@ function scheduleRetry(delay) {
 }
 
 function connect() {
+  if (restartingAfterLogin.value) return;
   if (connectionAttempt) return connectionAttempt;
   clearTimeout(retryTimer);
   connectionAttempt = Promise.resolve().then(async () => {
@@ -131,6 +134,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   mounted = false;
   clearTimeout(retryTimer);
+  clearTimeout(loginReloadTimer);
   window.removeEventListener('focus', reconnectOnReturn);
   window.removeEventListener('online', networkChanged);
   window.removeEventListener('offline', networkChanged);
@@ -139,13 +143,23 @@ onBeforeUnmount(() => {
   document.removeEventListener('visibilitychange', reconnectOnReturn);
 });
 
-function onSession() {
+function onSession(session, { interactiveLogin = false } = {}) {
+  applySession(session);
   expiredNotice.value = false;
   updateSessionClock();
   ui.applySession(authState.user);
   authChecked.value = true;
   if (pending.value) {
     ui.openMyProfile();
+  } else if (interactiveLogin && authState.token) {
+    const token = authState.token;
+    restartingAfterLogin.value = true;
+    clearTimeout(retryTimer);
+    clearTimeout(loginReloadTimer);
+    // Let the browser render the loading screen before restarting the app.
+    loginReloadTimer = window.setTimeout(() => {
+      if (mounted && authState.token === token) window.location.reload();
+    }, 140);
   } else {
     connecting.value = true;
     if (connectionAttempt) void connectionAttempt.then(() => connect());
@@ -162,6 +176,8 @@ function sessionExpired() {
 
 function endSession() {
   clearTimeout(retryTimer);
+  clearTimeout(loginReloadTimer);
+  restartingAfterLogin.value = false;
   connecting.value = false;
   connectionError.value = false;
   hasConnected.value = false;
@@ -217,7 +233,7 @@ const currentView = computed(() => views[ui.view] || views.dashboard);
 <template>
   <!-- пока сервер требует токен, а сессии нет — только экран входа/регистрации -->
   <AuthGate v-if="authChecked && authState.required && !isAuthed()" @session="onSession" />
-  <div v-else-if="!authChecked || connecting" class="boot" role="status">Подключаемся к CRM и загружаем данные…</div>
+  <div v-else-if="!authChecked || connecting || restartingAfterLogin" class="boot" role="status">Загрузка CRM…</div>
   <main v-else-if="pending" class="pending">
     <section class="panel pending-box">
       <h1>Ожидается подтверждение доступа</h1>
