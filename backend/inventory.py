@@ -274,7 +274,7 @@ def _quantities_by_sku(lines):
     return quantities
 
 
-def reserve_order(tx, order_id, *, actor):
+def reserve_order(tx, order_id, *, actor, produced_lot=None):
     """Allocate available finished lots up to the outstanding order quantity."""
     import stock_migration
 
@@ -284,7 +284,7 @@ def reserve_order(tx, order_id, *, actor):
     required = validate_dispatch_items(tx, order)
     mapped = stock_migration.lot_types(tx)
     balances = sorted((row for row in crm.list_records(tx, BALANCES)
-                       if row["unit"] == "шт." and
+                       if (produced_lot is None or _key(row) == _key(produced_lot)) and row["unit"] == "шт." and
                        stock_migration.lot_type(tx, row, mapped=mapped) == stock_catalog.FINISHED),
                       key=lambda row: (row["lot"], row["id"]))
     remaining = {}
@@ -296,6 +296,8 @@ def reserve_order(tx, order_id, *, actor):
             if row["sku"] != sku:
                 continue
             take = min(qty, Decimal(row["available"]))
+            if produced_lot is not None:
+                take = min(take, Decimal(produced_lot["qty"]))
             if take > 0:
                 lines.append({**row, "qty": _decimal(take)})
                 qty -= take
@@ -304,11 +306,34 @@ def reserve_order(tx, order_id, *, actor):
         if qty:
             product = stock_catalog.catalog_item(tx, sku)
             remaining[sku] = {"name": product.get("name") or sku, "qty": _decimal(qty)}
+    event_id = None
     if lines:
         event = _normalize({"id": str(uuid4()), "type": "reserve", "lines": lines,
                             "source": {"collection": "orders", "id": order_id}})
+        event_id = _post_event(tx, event, actor=actor)["id"]
+    return {"eventId": event_id, "remaining": remaining, "reservedNow": _decimal(sum(Decimal(line["qty"]) for line in lines))}
+
+
+def release_order_stock(tx, order_id, *, actor, reservation_event=None):
+    if reservation_event:
+        candidates = [
+            (crm.get_record(tx, BALANCES, _hash(_key(row))), Decimal(row["reservedChange"]))
+            for row in reservation_event["lines"]
+        ]
+    else:
+        candidates = [(row, Decimal(row["reservations"].get(order_id, "0")))
+                      for row in crm.list_records(tx, BALANCES)]
+    lines = []
+    for row, limit in candidates:
+        held = Decimal((row or {}).get("reservations", {}).get(order_id, "0"))
+        qty = min(held, limit)
+        if qty > 0:
+            lines.append({**row, "qty": _decimal(qty)})
+    if lines:
+        event = _normalize({"id": str(uuid4()), "type": "release", "lines": lines,
+                            "source": {"collection": "orders", "id": order_id}})
         _post_event(tx, event, actor=actor)
-    return {"remaining": remaining, "reservedNow": _decimal(sum(Decimal(line["qty"]) for line in lines))}
+    return _decimal(sum(Decimal(line["qty"]) for line in lines))
 
 
 def dispatch_event(tx, collection, doc_id, *, actor):
@@ -704,6 +729,17 @@ def _post_event(tx, event, *, actor):
             raise ValueError("Исходная складская операция не найдена или уже является отменой")
         if original.get("reversedBy"):
             raise InventoryConflict("Эта операция уже отменена")
+        if original["type"] == "production_recipe":
+            batch = crm.get_record(tx, "production", original["source"]["id"]) or {}
+            reserve_id = batch.get("productionReserveId")
+            reservation = reserve_id and crm.get_record(tx, EVENTS, reserve_id)
+            if reservation and not reservation.get("reversedBy"):
+                release_order_stock(tx, reservation["orderId"], actor=actor, reservation_event=reservation)
+        for effect in original["lines"]:
+            if effect.get("orderId") and Decimal(effect["reservedChange"]) < 0:
+                order = crm.get_record(tx, "orders", effect["orderId"])
+                if not order or order.get("status") in CANCELLED:
+                    raise InventoryConflict("Сторно восстановит резерв отменённого заказа.")
         prepared = [
             {**effect,
              "stockChange": _decimal(-Decimal(effect["stockChange"])),

@@ -1,4 +1,5 @@
 """Transactional confirmation of sales orders and their stock requirements."""
+from decimal import Decimal
 from uuid import uuid4
 
 import crm
@@ -86,3 +87,43 @@ def confirm_order(tx, source, source_id, *, actor):
         journey.update(orderId=order_id, invoiceId=invoice["id"], stage="Счёт выставлен", history=history[:60])
         crm._write(tx, "journeys", crm._record_data(journey, source_id), source_id)
     return {"orderId": order_id, "invoiceId": invoice["id"], **reservation}
+
+
+def cancel_order(tx, order_id, *, actor):
+    """Cancel an unfulfilled, unpaid order and release its stock in one write."""
+    order = crm.get_record(tx, "orders", order_id)
+    if not order:
+        raise ValueError("Заказ не найден.")
+    positions = [row for row in crm.list_records(tx, inventory.ORDER_STOCK) if row.get("orderId") == order_id]
+    shipments = [row for row in crm.list_records(tx, "shipments") if row.get("orderId") == order_id]
+    if any(Decimal(row.get("shipped", "0")) > 0 for row in positions) or any(
+        row.get("stockEventId") or row.get("received") for row in shipments
+    ):
+        raise ValueError("По заказу есть отгрузка. Сначала оформите возврат или сторно.")
+    invoices = [row for row in crm.list_records(tx, "invoices") if row.get("orderId") == order_id]
+    invoice_ids = {row["id"] for row in invoices}
+    if any(row.get("paid") or row.get("status") == "Оплачен" for row in invoices) or any(
+        row.get("invoiceId") in invoice_ids for row in crm.list_records(tx, "payments")
+    ):
+        raise ValueError("По заказу есть оплата. Сначала урегулируйте возврат с финансами.")
+    released = inventory.release_order_stock(tx, order_id, actor=actor)
+    if order.get("cancelledAt"):
+        return {"orderId": order_id, "released": released}
+
+    for invoice in invoices:
+        crm._write_crm_record(tx, "invoices", crm._record_data({**invoice, "status": "Отменён"}, invoice["id"]),
+                              invoice["id"], invoice, actor=actor)
+    for collection, rows in (("shipments", shipments), ("production", crm.list_records(tx, "production"))):
+        for row in rows:
+            if row.get("orderId") == order_id and row.get("status") in {"План", "В работе", "Запланирована", "Черновик"}:
+                crm._write(tx, collection, crm._record_data({**row, "status": "Отменена"}, row["id"]), row["id"])
+    for collection, key in (("journeys", "journeyId"), ("deals", "dealId")):
+        row = crm.get_record(tx, collection, order.get(key))
+        if row:
+            row["stage"] = "Отменён"
+            if collection == "journeys":
+                row["history"] = [{"ts": crm._now(), "text": "Заказ отменён, складской резерв снят."},
+                                  *(row.get("history") or [])][:60]
+            crm._write(tx, collection, crm._record_data(row, row["id"]), row["id"])
+    crm._write(tx, "orders", crm._record_data({**order, "status": "Отменён", "cancelledAt": crm._now()}, order_id), order_id)
+    return {"orderId": order_id, "released": released}

@@ -12,9 +12,9 @@ FINISHED_WAREHOUSE = stock_catalog.FINISHED_WAREHOUSE
 RECIPE_VERSIONS = "stockRecipeVersions"
 POSTING_FIELDS = (
     "sku", "status", "qcStatus", "lot", "actualQty", "pasteUsedKg", "inputLot",
-    "recipeVersion", "manualComponents",
+    "recipeVersion", "manualComponents", "orderId",
 )
-POSTING_METADATA = {"stockEventId", "stockReversed", "consumptionSnapshot", "materialsCost", "unitCost"}
+POSTING_METADATA = {"stockEventId", "stockReversed", "consumptionSnapshot", "materialsCost", "unitCost", "productionReserveId"}
 
 
 def sku(conn, key):
@@ -190,6 +190,8 @@ def finish(tx, current, batch, actor):
     batch = {key: value for key, value in batch.items() if key not in POSTING_METADATA}
     posted = active_posting(tx, batch["id"])
     if posted and posted["type"] == "production_recipe":
+        if "recipeVersion" not in batch and current:
+            batch["recipeVersion"] = current.get("recipeVersion")
         if any(batch.get(key) != (current or {}).get(key) for key in POSTING_FIELDS):
             raise ValueError("Для изменения проведённого выпуска сначала сделайте сторно в журнале.")
         return {**batch, **{key: current[key] for key in POSTING_METADATA if key in current}}
@@ -206,6 +208,9 @@ def finish(tx, current, batch, actor):
         ):
             return batch
         raise ValueError("В производство выберите готовый товар из каталога.")
+    order = batch.get("orderId") and crm.get_record(tx, "orders", batch["orderId"])
+    if order and order.get("status") in inventory.CANCELLED:
+        raise ValueError("Заказ отменён. Для выпуска оформите отдельную производственную партию.")
     if current and current.get("stockEventId") and current.get("status") == "Завершено":
         raise ValueError("Выпуск сторнирован. Сначала верните партию в работу.")
     if batch.get("qcStatus") not in {"Пройден", "Отклонён"}:
@@ -238,11 +243,16 @@ def finish(tx, current, batch, actor):
     # Source validation reads the batch from the same transaction.
     crm._write(tx, "production", saved, batch["id"])
     posted = inventory._post_event(tx, event, actor=actor)
+    if order and batch["qcStatus"] == "Пройден":
+        if product["id"] in inventory._document_quantities(order):
+            reserved = inventory.reserve_order(tx, order["id"], actor=actor, produced_lot=lines[-1])
+            if reserved["eventId"]:
+                saved["productionReserveId"] = reserved["eventId"]
     valued = [row for row in posted["lines"] if "valueChange" in row]
     if valued:
         saved["materialsCost"] = inventory._decimal(-sum(
             (Decimal(row["valueChange"]) for row in valued if Decimal(row["stockChange"]) < 0), Decimal(0)
         ))
         saved["unitCost"] = next((row["unitCost"] for row in valued if Decimal(row["stockChange"]) > 0), None)
-        crm._write(tx, "production", saved, batch["id"])
+    crm._write(tx, "production", saved, batch["id"])
     return saved

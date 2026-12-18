@@ -284,6 +284,18 @@ def _invoice_automation(tx, coll, rid, current, saved, *, actor, allow_new=True)
 
 
 def _write_crm_record(tx, coll, document, rid, current, *, actor, allow_new_automation=True):
+    if coll == "orders":
+        import inventory
+        previous = current or {}
+        for field in ("cancelledAt", "stockConfirmedAt"):
+            document.pop(field, None)
+            if previous.get(field):
+                document[field] = previous[field]
+        if previous.get("cancelledAt") and document.get("status") not in inventory.CANCELLED:
+            raise ValueError("Отменённый заказ нельзя вернуть в работу.")
+        if (previous and previous.get("status") not in inventory.CANCELLED
+                and document.get("status") in inventory.CANCELLED):
+            raise ValueError("Используйте кнопку «Отменить заказ», чтобы снять резерв и закрыть документы.")
     if coll == "shipments":
         import inventory
         previous = current or {}
@@ -348,6 +360,12 @@ def _remember_deletions(tx, coll: str, rid: str | None = None):
 
 
 def _protect_stock_history(tx, coll, ids):
+    if coll == "orders":
+        import inventory
+        wanted = set(ids)
+        if any(row.get("orderId") in wanted and (row.get("reserved") not in (None, "0") or
+               row.get("shipped") not in (None, "0")) for row in list_records(tx, inventory.ORDER_STOCK)):
+            raise ValueError("Заказ с резервом или отгрузкой удалить нельзя. Используйте отмену заказа.")
     if coll == "shipments":
         import inventory
         if any(inventory.active_dispatch(tx, "shipments", rid) for rid in ids):
@@ -473,7 +491,7 @@ def put_state(conn, payload: dict, *, actor: str = "CRM") -> dict:
                 conflicts += 1
                 continue
             saved = (_write_crm_record(tx, coll, document, rid, current, actor=actor)
-                     if coll in {"skus", "production", "shipments"} else _write(tx, coll, document, rid))
+                     if coll in {"skus", "production", "shipments", "orders"} else _write(tx, coll, document, rid))
             if coll == "invoices":
                 invoice_changes.append((rid, current, saved))
         for rid, before, after in invoice_changes:
@@ -527,7 +545,7 @@ def import_collection(conn, coll: str, records: list, mode: str = "merge", *,
         for rid, rec in validated:
             if rid is None:
                 rid = next_record_id(tx, coll, seen)
-            current = get_record(tx, coll, rid) if mode == "merge" or coll in {"production", "skus", "shipments"} else None
+            current = get_record(tx, coll, rid) if mode == "merge" or coll in {"production", "skus", "shipments", "orders"} else None
             expected = rec.get("_expectedRev", _NO_REVISION)
             if expected is not _NO_REVISION and expected != (current or {}).get("_updatedAt"):
                 raise ConflictError(coll, rid)
@@ -554,7 +572,7 @@ def wipe_collection(conn, coll: str, *, actor: str = "CRM") -> int:
         if coll == "invoices":
             for row in list_records(tx, coll):
                 _invoice_automation(tx, coll, row["id"], row, None, actor=actor)
-        if coll in {"production", "skus", "shipments"}:
+        if coll in {"production", "skus", "shipments", "orders"}:
             ids = [row["id"] for row in list_records(tx, coll)]
             _protect_stock_history(tx, coll, ids)
             _remove_stock_items(tx, coll, ids)

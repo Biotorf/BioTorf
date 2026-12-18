@@ -151,6 +151,44 @@ class ValuationTest(unittest.TestCase):
         self.assertEqual(crm.get_record(self.conn, "invoices", result["invoiceId"])["orderId"], "MANUAL")
         self.assertEqual(crm.list_records(self.conn, "production")[0]["qty"], 2)
 
+    def test_linked_production_reserves_the_new_lot_and_reversal_frees_it(self):
+        self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
+        self.assertTrue(migration.migrate(self.conn, {}, apply=True)["ready"])
+        self.receipt("PASTE", [self.paste("A", 10)])
+        self.receipt("BOTTLE", [{"skuId": "Bottle", "lot": "B", "price": 5, "qty": 10, "unit": "шт."}])
+        crm.upsert(self.conn, "orders", {"id": "ORDER", "items": [{"sku": "Home", "packs": 3}]})
+        draft = {"id": "LINKED", "orderId": "ORDER", "sku": "Home", "lot": "NEW",
+                 "actualQty": 4, "status": "Завершено", "qcStatus": "Пройден"}
+        batch = crm.upsert(self.conn, "production", draft)
+        self.assertEqual(crm.upsert(self.conn, "production", draft)["productionReserveId"], batch["productionReserveId"])
+        [lot] = inventory.get_state(self.conn, warehouse_type="FINISHED")["balances"]
+        self.assertEqual((lot["onHand"], lot["reserved"], lot["available"]), ("4", "3", "1"))
+        self.reverse("UNDO-LINKED", batch["stockEventId"])
+        [lot] = inventory.get_state(self.conn, warehouse_type="FINISHED")["balances"]
+        self.assertEqual((lot["onHand"], lot["reserved"]), ("0", "0"))
+        self.assertEqual(self.totals()["PASTE"][0], "10")
+
+    def test_cancellation_releases_stock_once_and_closes_related_documents(self):
+        crm.upsert(self.conn, "farms", {"id": "BUYER", "name": "Покупатель"})
+        inventory.post_event(self.conn, {"id": "opening", "type": "opening", "reference": "Тест",
+            "lines": [{"sku": "Home", "warehouse": catalog.FINISHED_WAREHOUSE,
+                       "unit": "шт.", "lot": "L", "qty": 2}]}, actor="test", role="warehouse")
+        crm.upsert(self.conn, "orders", {"id": "ORDER", "farmId": "BUYER", "status": "Новый",
+                   "items": [{"sku": "Home", "packs": 3}], "amount": 100})
+        with crm.write_transaction(self.conn) as tx:
+            result = sales.confirm_order(tx, "orders", "ORDER", actor="test")
+        with self.assertRaisesRegex(ValueError, "резервом"):
+            crm.delete(self.conn, "orders", "ORDER")
+        with crm.write_transaction(self.conn) as tx:
+            first = sales.cancel_order(tx, "ORDER", actor="test")
+            retry = sales.cancel_order(tx, "ORDER", actor="test")
+        self.assertEqual((first["released"], retry["released"]), ("2", "0"))
+        [lot] = inventory.get_state(self.conn, warehouse_type="FINISHED")["balances"]
+        self.assertEqual((lot["onHand"], lot["available"]), ("2", "2"))
+        self.assertEqual(crm.get_record(self.conn, "invoices", result["invoiceId"])["status"], "Отменён")
+        self.assertEqual(crm.list_records(self.conn, "production")[0]["status"], "Отменена")
+        self.assertEqual(crm.list_records(self.conn, "tasks")[0]["status"], "Отменена")
+
     def test_sale_reserves_available_units_then_dispatches_once(self):
         self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
         self.assertTrue(migration.migrate(self.conn, {}, apply=True)["ready"])

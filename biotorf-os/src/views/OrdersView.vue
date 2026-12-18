@@ -32,6 +32,19 @@ async function confirmOrder(row) {
     confirming.value = false;
   }
 }
+const cancelling = ref(false);
+async function cancelOrder(row) {
+  if (cancelling.value || !window.confirm('Отменить заказ и освободить складской резерв?')) return;
+  cancelling.value = true;
+  confirmationError.value = '';
+  try {
+    await db.cancelSalesOrder(row.id);
+  } catch (error) {
+    confirmationError.value = error.message;
+  } finally {
+    cancelling.value = false;
+  }
+}
 const statusFilter = ref('Все');
 const STATUSES = computed(() => ['Все', ...new Set(db.orders.map((o) => o.status))]);
 const rows = computed(() =>
@@ -79,6 +92,8 @@ const rows = computed(() =>
         <template #actions="{ row: o }">
           <button v-if="!o.journeyId && !o.stockConfirmedAt && canEditCollection('orders') && ['Черновик', 'Подтверждён', 'Подтвержден', 'Новый'].includes(o.status)"
             type="button" class="btn slim" :disabled="confirming" @click="confirmOrder(o)">Подтвердить заказ</button>
+          <button v-if="canEditCollection('orders') && !o.cancelledAt && o.status !== 'Отгружен'"
+            type="button" class="btn slim danger-text" :disabled="cancelling" @click="cancelOrder(o)">Отменить заказ</button>
           <a v-if="canEdit('warehouse')" class="btn slim ghost" :href="inventoryLink('reserve', 'orders', o.id, o.id)">Резерв</a>
           <button class="btn slim ghost" @click="ui.openRecord('order', o.id)">Открыть</button>
           <a class="btn slim ghost" :href="crmPhotoLink('orders', o.id)">Фото</a>

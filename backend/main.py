@@ -1806,6 +1806,21 @@ def confirm_sales_order(source: str, source_id: str, request: Request):
         raise HTTPException(422, str(exc)) from exc
 
 
+@app.post("/api/sales/orders/{order_id}/cancel")
+def cancel_sales_order(order_id: str, request: Request):
+    import sales
+
+    if not auth.can_write_crm_collection(request.state.role, "orders"):
+        raise HTTPException(403, "Недостаточно прав для отмены заказа.")
+    try:
+        with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+            return sales.cancel_order(tx, order_id, actor=request.state.user)
+    except inventory.InventoryConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.get("/api/crm/journeys/{journey_id}/process")
 def crm_journey_process(journey_id: str):
     """Собранный сквозной процесс: маршрут + все связанные объекты."""

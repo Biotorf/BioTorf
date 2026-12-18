@@ -483,6 +483,11 @@ export const useDbStore = defineStore('db', {
       if (!await this.pullCrmState()) throw new Error('Заказ подтверждён. Обновите данные CRM, чтобы увидеть результат.');
       return result;
     },
+    async cancelSalesOrder(id) {
+      await this.pushCrmState();
+      await crmApi.cancelOrder(id);
+      if (!await this.pullCrmState()) throw new Error('Заказ отменён. Обновите данные CRM.');
+    },
     markInvoicePaid(invoiceId) {
       const inv = this.invoiceById(invoiceId);
       if (!inv || inv.paid || inv.status === 'Оплачен') return inv;

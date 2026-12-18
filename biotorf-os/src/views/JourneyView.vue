@@ -292,6 +292,20 @@ async function reserveStock() {
     reserving.value = false;
   }
 }
+const cancelling = ref(false);
+const cancelled = computed(() => ['Отменён', 'Отменен', 'Отменена', 'Отменено'].includes(order.value?.status));
+async function cancelOrder() {
+  if (cancelling.value || !window.confirm('Отменить заказ и освободить складской резерв?')) return;
+  cancelling.value = true;
+  error.value = '';
+  try {
+    await db.cancelSalesOrder(order.value.id);
+  } catch (cause) {
+    error.value = cause.message;
+  } finally {
+    cancelling.value = false;
+  }
+}
 function addNote() {
   if (!note.value.trim() || !journey.value) return;
   db.log(journey.value, `Заметка · ${ui.name || ui.login || 'CRM'}: ${note.value.trim()}`);
@@ -335,6 +349,7 @@ function payInvoice() {
 }
 
 const next = computed(() => {
+  if (cancelled.value) return { phase: 3, title: 'Заказ отменён', text: 'История и документы доступны в карточке.' };
   if (finished.value) return { phase: 5, title: 'Сделка завершена', text: 'Документы и история доступны в карточке.' };
   if (shipment.value?.received) return { phase: 5, title: 'Сопроводите клиента', text: 'Запланируйте следующий контакт после доставки.', button: 'Запланировать контакт', action: () => openEditor('followup') };
   if (shipment.value && !shipment.value.stockEventId) return { phase: 4, title: 'Проведите отгрузку со склада', text: 'Проведение спишет позиции заказа со склада готовой продукции. При нехватке товара операция не выполнится.' };
@@ -559,10 +574,12 @@ function skuChanged(line) {
 
         <section v-if="journey && !editor" class="panel supporting">
           <div v-if="canWork || quote" class="actionbar supporting-actions">
-            <button v-if="order && !shipment?.stockEventId && canEdit('warehouse')" type="button" class="btn slim"
+            <button v-if="order && !cancelled && canEditCollection('orders') && !shipment?.received" type="button" class="btn slim danger-text"
+              :disabled="cancelling" @click="cancelOrder">Отменить заказ</button>
+            <button v-if="order && !cancelled && !shipment?.stockEventId && canEdit('warehouse')" type="button" class="btn slim"
               :disabled="reserving" @click="reserveStock">{{ reserving ? 'Резервирование…' : 'Зарезервировать доступное' }}</button>
             <a v-if="order && canEdit('warehouse')" class="btn slim ghost" :href="inventoryLink('reserve', 'orders', order.id, order.id)">Резерв по партиям</a>
-            <ConductShipmentButton v-if="shipment && canEdit('warehouse')" collection="shipments" :document-id="shipment.id" :already-posted="Boolean(shipment.stockEventId)" />
+            <ConductShipmentButton v-if="shipment && !cancelled && canEdit('warehouse')" collection="shipments" :document-id="shipment.id" :already-posted="Boolean(shipment.stockEventId)" />
             <a v-if="shipment && canEdit('shipments')" class="btn slim ghost" :href="'#/shipments?shipment=' + encodeURIComponent(shipment.id)">Документ и акт</a>
             <button v-if="quote" type="button" class="btn slim ghost" :disabled="printing" @click="printQuote">Печать КП / PDF</button>
             <button v-if="quote?.status === 'Черновик' && canWork" type="button" class="btn slim ghost" @click="openEditor('quote')">Изменить КП</button>
