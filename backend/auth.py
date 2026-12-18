@@ -71,7 +71,7 @@ CRM_SPECIALTY_COLLECTIONS = {
     "agronomist": {"pilots", "applications", "knowledge", "media"},
     "production": {"production"},
     "warehouse": {"warehouse"},
-    "logistics": {"shipments"},
+    "logistics": {"shipments", "purchaseOrders"},
     "finance": {"invoices", "payments"},
     "marketing": {"media", "social", "knowledge"},
 }

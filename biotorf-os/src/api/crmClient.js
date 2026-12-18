@@ -28,6 +28,7 @@ export const crmApi = {
   online: () => checkApi(),
   confirmOrder: (source, id) => req(`/api/sales/${source}/${encodeURIComponent(id)}/confirm`, { method: 'POST', timeout: 15000 }),
   cancelOrder: (id) => req(`/api/sales/orders/${encodeURIComponent(id)}/cancel`, { method: 'POST', timeout: 15000 }),
+  purchaseReceived: (id) => req('/api/purchases/' + encodeURIComponent(id) + '/received', { cache: 'no-store' }),
   getState: () => req('/api/crm/state', { cache: 'no-store' }),
   getOptions: () => req('/api/crm/options?includePermissions=true'),
   hideOption: (listKey, value) => req('/api/crm/options/hide', { method: 'POST', body: JSON.stringify({ listKey, value }) }),

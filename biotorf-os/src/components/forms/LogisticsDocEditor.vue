@@ -54,6 +54,7 @@ const form = reactive({
   date: source?.date || today,
   status: source?.status || 'Черновик',
   party: source?.party || '',
+  purchaseOrderId: source?.purchaseOrderId || '',
   farmId: source?.farmId || '',
   orderId: source?.orderId || '',
   warehouse: source?.warehouse ?? ((source?.kind || props.kind) === 'supply' ? RAW_WAREHOUSE : FINISHED_WAREHOUSE),
@@ -221,6 +222,7 @@ function onSku(item, id) {
 const docPayload = () => ({
   kind: form.kind,
   shipmentId: shipmentId || null,
+  purchaseOrderId: form.purchaseOrderId || null,
   number: form.number.trim(),
   date: form.date,
   status: form.status,
@@ -408,8 +410,11 @@ function exportCsv() {
         </div>
       </template>
       <template v-else>
+        <div v-if="form.purchaseOrderId" class="field">
+          <span>Закупка</span><strong>{{ db.data.purchaseOrders?.find((row) => row.id === form.purchaseOrderId)?.number || form.base }}</strong>
+        </div>
         <CrmSelectField v-model="form.farmId" class="field" label="Поставщик" :options="suppliers"
-          :disabled="receiptStockLocked && Boolean(savedDoc?.farmId)" searchable
+          :disabled="Boolean(form.purchaseOrderId) || (receiptStockLocked && Boolean(savedDoc?.farmId))" searchable
           :required="isNew && !source?.party" placeholder="Найти компанию или ИНН"
           :create-collection="canEditCollection('farms') ? 'farms' : ''" :create-initial="{ type: SUPPLIER_TYPE }"
           @busy-change="setListBusy('suppliers', $event)" @change="chooseSupplier" />

@@ -24,7 +24,7 @@ function emptyState() {
     farms: [], leads: [], deals: [], journeys: [], pilots: [], quotes: [],
     orders: [], invoices: [], shipments: [], tasks: [], contacts: [],
     clientNotes: [], applications: [], payments: [], media: [], social: [],
-    knowledge: [], skus: [], warehouse: [], production: [], clientDocs: [],
+    knowledge: [], skus: [], warehouse: [], production: [], clientDocs: [], purchaseOrders: [],
     comms: [], logistics: [], marketingAttributions: [], preferences: {},
     lists: defaultDictionaries(),
     stages: ['Новый лид', 'Связаться', 'Контакт установлен', 'Квалификация',
@@ -47,7 +47,7 @@ const SYNC_COLLECTIONS = [
   'farms', 'leads', 'deals', 'journeys', 'pilots', 'quotes', 'orders',
   'invoices', 'shipments', 'tasks', 'contacts', 'clientNotes',
   'applications', 'payments', 'media', 'social', 'knowledge', 'skus',
-  'warehouse', 'production', 'clientDocs',
+  'warehouse', 'production', 'clientDocs', 'purchaseOrders',
 ];
 
 function load() {

@@ -7,6 +7,7 @@ import crm
 import inventory
 import logistics
 import main
+import purchases
 import stock_catalog
 import stock_migration
 import stock_cost_migration
@@ -29,6 +30,39 @@ class RawReceiptTest(unittest.TestCase):
         with crm.write_transaction(self.conn) as tx:
             return main.save_logistics_document(tx, document, "SUP-1", "test",
                                                 logistics.get_doc(tx, "SUP-1"))
+
+    def test_purchase_receipt_tracks_partial_acceptance_and_storno(self):
+        crm.upsert(self.conn, "farms", {"type": "Поставщик", "name": "Поставка"}, "VENDOR")
+        order = crm.upsert(self.conn, "purchaseOrders", {
+            "id": "PO", "farmId": "VENDOR", "number": "ЗП-1", "status": "Заказан",
+            "items": [{"skuId": "BOTTLE", "qty": 10, "price": 5}],
+        })
+        self.assertEqual(order["items"][0]["unit"], "pcs")
+
+        def receive(doc_id, qty):
+            body = main.LogisticsIn(kind="supply", number=doc_id, date="2026-11-27", status="Принят",
+                                    purchaseOrderId="PO", items=[
+                                        {"skuId": "BOTTLE", "lot": doc_id, "qty": qty, "unit": "pcs", "price": 5},
+                                    ])
+            with crm.write_transaction(self.conn) as tx:
+                return main.save_logistics_document(tx, body, doc_id, "test", logistics.get_doc(tx, doc_id))
+
+        first = receive("FIRST", 6)
+        self.assertEqual(first["farmId"], "VENDOR")
+        self.assertEqual(first["purchaseOrderId"], "PO")
+        self.assertEqual(purchases.received_quantities(self.conn, "PO")["BOTTLE"], 6)
+        with self.assertRaisesRegex(ValueError, "превышает"):
+            receive("SECOND", 5)
+        self.assertIsNone(logistics.get_doc(self.conn, "SECOND"))
+        receive("SECOND", 4)
+        receive("SECOND", 4)
+        self.assertEqual(purchases.received_quantities(self.conn, "PO")["BOTTLE"], 10)
+        event = inventory.supply_receipts(self.conn, "SECOND")["receipt_goods"]
+        inventory.post_event(self.conn, {"id": "UNDO", "type": "reversal", "reverseOf": event["id"],
+                                         "reference": "Тест"}, actor="test", role="warehouse")
+        self.assertEqual(purchases.received_quantities(self.conn, "PO")["BOTTLE"], 6)
+        with self.assertRaisesRegex(ValueError, "удалить нельзя"):
+            crm.delete(self.conn, "purchaseOrders", "PO")
 
     def test_receipt_uses_supplier_card_and_preserves_issued_requisites(self):
         profile = {"legalName": "ОсОО BioTorf", "shortName": "BioTorf", "country": "Кыргызстан",

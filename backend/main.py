@@ -1370,6 +1370,7 @@ class LogisticsAct(BaseModel):
 
 
 class LogisticsIn(BaseModel):
+    purchaseOrderId: str | None = Field(None, max_length=100)
     shipmentId: str | None = Field(None, max_length=100)
     clientId: str | None = Field(None, pattern="^LOC-[A-Za-z0-9-]{1,64}$")
     kind: str = Field(pattern="^(supply|dispatch)$")
@@ -1402,6 +1403,17 @@ def prepare_logistics_document(conn, body: LogisticsIn, existing: dict | None = 
         order = crm.get_record(conn, "orders", shipment["orderId"]) if shipment.get("orderId") else None
         document["orderId"] = shipment.get("orderId")
         document["farmId"] = shipment.get("farmId") or (order or {}).get("farmId")
+    if existing and existing.get("purchaseOrderId"):
+        if body.purchaseOrderId and body.purchaseOrderId != existing["purchaseOrderId"]:
+            raise ValueError("Связь поступления с закупкой менять нельзя.")
+        document["purchaseOrderId"] = existing["purchaseOrderId"]
+    if purchase_id := document.get("purchaseOrderId"):
+        purchase = crm.get_record(conn, "purchaseOrders", purchase_id)
+        if body.kind != "supply" or not purchase or purchase.get("status") != "Заказан":
+            raise ValueError("Выберите оформленную закупку сырья.")
+        if document.get("farmId") and document["farmId"] != purchase["farmId"]:
+            raise ValueError("Поставщик поступления должен совпадать с закупкой.")
+        document["farmId"] = purchase["farmId"]
     supplier = None
     if body.kind == "supply" and document.get("farmId"):
         supplier = crm.get_record(conn, "farms", document["farmId"])
@@ -1507,6 +1519,9 @@ def save_logistics_document(tx, body, doc_id, actor, existing=None):
         if not active or (existing or {}).get("receiptModel"):
             inventory.prepare_raw_receipt(tx, document)
         normalized = logistics.normalize_doc(document, doc_id)
+        if purchase_id := normalized.get("purchaseOrderId"):
+            import purchases
+            purchases.validate_receipt(tx, crm.get_record(tx, "purchaseOrders", purchase_id), normalized)
         if active:
             if (existing or {}).get("farmId") and normalized["farmId"] != existing["farmId"]:
                 raise inventory.InventoryConflict("Для изменения поставщика проведённой приёмки сначала сделайте сторно.")
@@ -1815,6 +1830,15 @@ def automation_rule_update(rule_id: str, body: AutomationRuleUpdate, request: Re
         if not crm_automation.configure(conn, rule_id, body.enabled, request.state.user):
             raise HTTPException(404, "Правило автоматизации не найдено")
         return crm_automation.state(conn, True)
+
+
+@app.get("/api/purchases/{purchase_id}/received")
+def purchase_received(purchase_id: str):
+    import purchases
+    with closing(store.connect()) as conn, stock_migration.read_snapshot(conn) as tx:
+        if not crm.get_record(tx, "purchaseOrders", purchase_id):
+            raise HTTPException(404, "Закупка не найдена.")
+        return {sku: inventory._decimal(qty) for sku, qty in purchases.received_quantities(tx, purchase_id).items()}
 
 
 @app.post("/api/sales/{source}/{source_id}/confirm")

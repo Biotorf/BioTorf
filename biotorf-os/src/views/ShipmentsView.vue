@@ -1,4 +1,5 @@
 <script setup>
+import PurchaseOrders from '@/components/PurchaseOrders.vue';
 import ConductShipmentButton from '@/components/ConductShipmentButton.vue';
 import { usePermissions } from '@/composables/usePermissions';
 import StatusPill from '@/components/ui/StatusPill.vue';
@@ -225,6 +226,8 @@ function canPostDispatch(doc) {
       <span class="danger-text" role="alert">{{ syncError }}</span>
       <button class="btn slim" type="button" @click="refreshDocuments">Повторить</button>
     </div>
+
+    <PurchaseOrders v-if="tab === 'supply'" @receive="openEditor(null, $event)" />
 
     <div v-if="logisticsEditor" ref="logisticsForm" class="logistics-form">
       <LogisticsDocEditor :key="logisticsEditor.doc?.id || logisticsEditor.kind"

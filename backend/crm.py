@@ -32,7 +32,7 @@ COLLECTIONS = (
     "farms", "leads", "deals", "journeys", "pilots", "quotes", "orders",
     "invoices", "shipments", "tasks", "contacts", "clientNotes",
     "applications", "payments", "media", "social", "knowledge", "skus",
-    "warehouse", "production", "clientDocs",
+    "warehouse", "production", "clientDocs", "purchaseOrders",
 )
 
 OPTION_LIST_TABLES = {
@@ -284,6 +284,9 @@ def _invoice_automation(tx, coll, rid, current, saved, *, actor, allow_new=True)
 
 
 def _write_crm_record(tx, coll, document, rid, current, *, actor, allow_new_automation=True):
+    if coll == "purchaseOrders":
+        import purchases
+        document = purchases.normalize_order(tx, document, current)
     if coll == "orders":
         import inventory
         previous = current or {}
@@ -360,6 +363,10 @@ def _remember_deletions(tx, coll: str, rid: str | None = None):
 
 
 def _protect_stock_history(tx, coll, ids):
+    if coll == "purchaseOrders":
+        import purchases
+        if ids and purchases.linked_receipts(tx, set(ids)):
+            raise ValueError("Закупку со связанными поступлениями удалить нельзя.")
     if coll == "orders":
         import inventory
         wanted = set(ids)
@@ -491,7 +498,7 @@ def put_state(conn, payload: dict, *, actor: str = "CRM") -> dict:
                 conflicts += 1
                 continue
             saved = (_write_crm_record(tx, coll, document, rid, current, actor=actor)
-                     if coll in {"skus", "production", "shipments", "orders"} else _write(tx, coll, document, rid))
+                     if coll in {"skus", "production", "shipments", "orders", "purchaseOrders"} else _write(tx, coll, document, rid))
             if coll == "invoices":
                 invoice_changes.append((rid, current, saved))
         for rid, before, after in invoice_changes:
@@ -545,7 +552,7 @@ def import_collection(conn, coll: str, records: list, mode: str = "merge", *,
         for rid, rec in validated:
             if rid is None:
                 rid = next_record_id(tx, coll, seen)
-            current = get_record(tx, coll, rid) if mode == "merge" or coll in {"production", "skus", "shipments", "orders"} else None
+            current = get_record(tx, coll, rid) if mode == "merge" or coll in {"production", "skus", "shipments", "orders", "purchaseOrders"} else None
             expected = rec.get("_expectedRev", _NO_REVISION)
             if expected is not _NO_REVISION and expected != (current or {}).get("_updatedAt"):
                 raise ConflictError(coll, rid)
@@ -572,7 +579,7 @@ def wipe_collection(conn, coll: str, *, actor: str = "CRM") -> int:
         if coll == "invoices":
             for row in list_records(tx, coll):
                 _invoice_automation(tx, coll, row["id"], row, None, actor=actor)
-        if coll in {"production", "skus", "shipments", "orders"}:
+        if coll in {"production", "skus", "shipments", "orders", "purchaseOrders"}:
             ids = [row["id"] for row in list_records(tx, coll)]
             _protect_stock_history(tx, coll, ids)
             _remove_stock_items(tx, coll, ids)
