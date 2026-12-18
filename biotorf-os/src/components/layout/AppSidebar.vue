@@ -43,7 +43,7 @@ const extra = [
     </nav>
     <nav class="nav extra-nav" aria-label="Инструменты и настройки">
       <div class="nav-label">Инструменты</div>
-      <button v-for="[key, icon, label] in extra" :key="key" :data-tour="'nav-' + key" type="button" :class="{ active: ui.view === key }" @click="ui.go(key)"><component :is="icon" class="menu-icon" aria-hidden="true" />{{ label }}<ServerStatusDot :online="serverResponding" /></button>
+      <button v-for="[key, icon, label] in extra" :key="key" :data-tour="'nav-' + key" type="button" :class="{ active: ui.view === key }" :aria-current="ui.view === key ? 'page' : undefined" @click="ui.go(key)"><component :is="icon" class="menu-icon" aria-hidden="true" />{{ label }}<ServerStatusDot :online="serverResponding" /></button>
       <button type="button" class="manual-entry" @click="ui.openManual()"><CircleHelp class="menu-icon" aria-hidden="true" />Справка</button>
     </nav>
   </aside>
@@ -55,12 +55,16 @@ const extra = [
 .brand small { letter-spacing: normal; font-size: 11px; }
 .main-nav { margin-top: 14px; }
 .nav button { white-space: nowrap; }
+.nav button.active .menu-icon { color: var(--green); stroke-width: 2.2; }
 .extra-nav { margin-top: 5px; padding-top: 6px; border-top: 1px solid var(--border); }
 .extra-nav button, .manual-entry { font-size: 13px; padding: 7px 13px; }
 .extra-nav .nav-label { padding-block-start: 7px; }
 .manual-entry { display: block; text-decoration: none; color: inherit; }
 @media(max-width: 750px) {
   .main-nav, .extra-nav { margin-top: 5px; }
+  .nav { scrollbar-width: thin; }
+  .nav button { font-size: 13px; gap: 6px; }
+  .menu-icon { width: 16px; height: 16px; }
   .extra-nav button, .manual-entry { padding-inline: 8px; white-space: nowrap; }
 }
 </style>
