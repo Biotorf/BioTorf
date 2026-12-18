@@ -1,14 +1,17 @@
 """Private, in-app text messages between active CRM employees."""
 
+import base64
+import json
 from contextlib import closing
 from uuid import uuid4
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, Form, HTTPException, Request, Response, UploadFile
 from pydantic import BaseModel, Field
 
 import crm
 import db
 import users
+import record_photos
 
 router = APIRouter(prefix="/api/employee-messages")
 
@@ -24,6 +27,11 @@ def init_tables(conn):
     )
     conn.execute("CREATE INDEX IF NOT EXISTS idx_employee_messages_pair ON employee_messages(sender,recipient,created_at)")
     conn.execute("CREATE INDEX IF NOT EXISTS idx_employee_messages_unread ON employee_messages(recipient,read_at)")
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS employee_message_attachments ("
+        "message_id TEXT PRIMARY KEY REFERENCES employee_messages(id) ON DELETE CASCADE, "
+        "kind TEXT NOT NULL, mime TEXT NOT NULL, content BYTEA NOT NULL)"
+    )
 
 
 def employee(login):
@@ -46,6 +54,21 @@ def people(request: Request):
             for item in users.list_all() if item["active"] and item["login"] != me and item["role"] != "pending"]
 
 
+@router.get("/people/{peer}")
+def colleague_profile(peer: str, request: Request):
+    own_login(request)
+    account = employee(peer)
+    public = {key: account.get(key) for key in ("login", "name", "position", "phone", "email")}
+    with closing(db.connect()) as conn:
+        profile = conn.execute("SELECT details,photo FROM employee_profiles WHERE login=?", (peer,)).fetchone()
+    if profile:
+        details = json.loads(profile[0])
+        public.update({key: details.get(key) for key in ("department", "location", "telegram", "extension", "workHours")})
+        if profile[1]:
+            public["photo"] = "data:image/webp;base64," + base64.b64encode(profile[1]).decode("ascii")
+    return public
+
+
 @router.get("/unread")
 def unread(request: Request):
     me = own_login(request)
@@ -65,11 +88,12 @@ def thread(peer: str, request: Request, before: str = "", before_id: str = ""):
     params = (me, peer, peer, me) + ((before, before, before_id) if cursor else ())
     with closing(db.connect()) as conn:
         rows = conn.execute(
-            "SELECT id,sender,recipient,body,created_at,read_at FROM employee_messages "
+            "SELECT id,sender,recipient,body,created_at,read_at,a.kind FROM employee_messages "
+            "LEFT JOIN employee_message_attachments a ON a.message_id=employee_messages.id "
             "WHERE ((sender=? AND recipient=?) OR (sender=? AND recipient=?))"
             + cursor + " ORDER BY created_at DESC,id DESC LIMIT 100", params,
         ).fetchall()
-    fields = ("id", "sender", "recipient", "body", "createdAt", "readAt")
+    fields = ("id", "sender", "recipient", "body", "createdAt", "readAt", "attachment")
     return [{key: row[index] for index, key in enumerate(fields)} for row in reversed(rows)]
 
 
@@ -90,6 +114,62 @@ def send(peer: str, body: MessageIn, request: Request):
             (uuid4().hex, me, peer, content, crm._now()),
         )
     return {"ok": True}
+
+
+MAX_VOICE_BYTES = 8 * 1024 * 1024
+
+
+@router.post("/threads/{peer}/attachment", status_code=201)
+def attach(peer: str, request: Request, file: UploadFile = File(...), kind: str = Form(...)):
+    me = own_login(request)
+    employee(peer)
+    if peer == me or kind not in {"photo", "voice"}:
+        raise HTTPException(422, "Выберите коллегу и допустимый тип вложения.")
+    max_bytes = record_photos.MAX_BYTES if kind == "photo" else MAX_VOICE_BYTES
+    try:
+        content = file.file.read(max_bytes + 1)
+    finally:
+        file.file.close()
+    if len(content) > max_bytes:
+        raise HTTPException(413, "Вложение должно весить до 8 МБ.")
+    if kind == "photo":
+        content, _, _, _ = record_photos._prepare_image(content)
+        mime = "image/webp"
+    elif content.startswith(b"\x1a\x45\xdf\xa3"):
+        mime = "audio/webm"
+    elif content.startswith(b"OggS"):
+        mime = "audio/ogg"
+    elif content[4:8] == b"ftyp":
+        mime = "audio/mp4"
+    else:
+        raise HTTPException(422, "Не удалось распознать формат голосового сообщения.")
+    message_id = uuid4().hex
+    with closing(db.connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO employee_messages (id,sender,recipient,body,created_at) VALUES (?,?,?,?,?)",
+            (message_id, me, peer, "", crm._now()),
+        )
+        conn.execute(
+            "INSERT INTO employee_message_attachments (message_id,kind,mime,content) VALUES (?,?,?,?)",
+            (message_id, kind, mime, content),
+        )
+    return {"ok": True}
+
+
+@router.get("/attachments/{message_id}")
+def attachment(message_id: str, request: Request):
+    me = own_login(request)
+    with closing(db.connect()) as conn:
+        row = conn.execute(
+            "SELECT a.mime,a.content FROM employee_message_attachments a "
+            "JOIN employee_messages m ON m.id=a.message_id "
+            "WHERE m.id=? AND (m.sender=? OR m.recipient=?)",
+            (message_id, me, me),
+        ).fetchone()
+    if not row:
+        raise HTTPException(404, "Вложение не найдено.")
+    return Response(bytes(row[1]), media_type=row[0],
+                    headers={"Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff"})
 
 
 class ReadIn(BaseModel):

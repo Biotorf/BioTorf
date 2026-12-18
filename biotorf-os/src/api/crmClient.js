@@ -4,12 +4,12 @@
 //   • бэкенда нет    — фронтенд остаётся на localStorage (демо-режим v0.9).
 import { COMMS_API_URL, checkApi } from './commsClient';
 
-async function req(path, options = {}) {
+async function req(path, { binary = false, ...options } = {}) {
   const { authHeaders, authToken, rejectSession } = await import('./authClient');
   const token = authToken();
   const resp = await fetch(COMMS_API_URL + path, {
     ...options,
-    headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(options.headers || {}) },
+    headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...authHeaders(), ...(options.headers || {}) },
     signal: AbortSignal.timeout(8000),
   });
   if (!resp.ok) {
@@ -21,7 +21,7 @@ async function req(path, options = {}) {
     throw error;
   }
   if (resp.status === 204) return null;
-  return resp.json();
+  return binary ? resp.blob() : resp.json();
 }
 
 export const crmApi = {
@@ -61,6 +61,14 @@ const employeeMessagesPath = '/api/employee-messages';
 const employeeThread = (peer) => employeeMessagesPath + '/threads/' + encodeURIComponent(peer);
 export const employeeMessagesApi = {
   people: () => req(employeeMessagesPath + '/people'),
+  profile: (peer) => req(employeeMessagesPath + '/people/' + encodeURIComponent(peer)),
+  attachment: (id) => req(employeeMessagesPath + '/attachments/' + encodeURIComponent(id), { binary: true }),
+  attach: (peer, file, kind) => {
+    const body = new FormData();
+    body.append('file', file, file.name || 'voice');
+    body.append('kind', kind);
+    return req(employeeThread(peer) + '/attachment', { method: 'POST', body });
+  },
   unread: () => req(employeeMessagesPath + '/unread', { cache: 'no-store' }),
   thread: (peer, older) => req(employeeThread(peer) +
     (older ? '?' + new URLSearchParams({ before: older.createdAt, before_id: older.id }) : ''), { cache: 'no-store' }),
