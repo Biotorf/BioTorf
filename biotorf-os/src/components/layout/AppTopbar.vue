@@ -6,7 +6,7 @@ import { computed } from 'vue';
 import { navigationGroup, navigationGroups } from '@/data/navigation';
 import { useUiStore } from '@/stores/ui';
 import MiniProfile from '@/components/auth/MiniProfile.vue';
-import ThemeToggle from '@/components/ui/ThemeToggle.vue';
+import WorkspaceTools from '@/components/layout/WorkspaceTools.vue';
 
 defineProps({
   serverResponding: Boolean,
@@ -34,7 +34,7 @@ const searchable = computed(() => ['orders', 'pilots'].includes(ui.view));
     <div class="topright profile">
       <SessionCountdown :seconds="sessionSeconds" :ends-at="sessionEndsAt" />
       <button type="button" class="btn slim training-trigger" @click="emit('start-training', $event)">Обучение</button>
-      <ThemeToggle />
+      <WorkspaceTools />
       <MiniProfile />
     </div>
   </header>

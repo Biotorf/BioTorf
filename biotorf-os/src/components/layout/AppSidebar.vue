@@ -19,7 +19,6 @@ const primary = [
 const extra = [
   ['pilots', 'Агрономия'], ['registry', 'Все таблицы'], ['analytics', 'Аналитика'],
   ['social', 'Маркетинг'], ['media', 'Медиатека'], ['knowledge', 'База знаний'],
-  ['notifications', 'Уведомления'],
 ];
 </script>
 
@@ -41,9 +40,6 @@ const extra = [
     <nav class="nav extra-nav" aria-label="Инструменты и настройки">
       <div class="nav-label">Инструменты</div>
       <button v-for="[key, label] in extra" :key="key" :data-tour="'nav-' + key" type="button" :class="{ active: ui.view === key }" @click="ui.go(key)">{{ label }}<ServerStatusDot :online="serverResponding" /></button>
-      <button v-if="ui.role === 'director'" type="button" :class="{ active: ui.view === 'employees' }" data-tour="nav-employees" @click="ui.go('employees')">Сотрудники и роли<ServerStatusDot :online="serverResponding" /></button>
-      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'channels' }" data-tour="nav-channels" @click="ui.go('channels')">Каналы связи<ServerStatusDot :online="serverResponding" /></button>
-      <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'organization' }" data-tour="nav-organization" @click="ui.go('organization')">Настройки организации<ServerStatusDot :online="serverResponding" /></button>
       <a class="manual-entry" href="/manual.html#start" target="_blank" rel="noopener">Справка</a>
     </nav>
   </aside>
