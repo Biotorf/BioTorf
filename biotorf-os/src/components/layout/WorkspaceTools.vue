@@ -1,12 +1,13 @@
 <script setup>
 import { Bell, CalendarDays, Settings } from 'lucide-vue-next';
-import { ref, useId } from 'vue';
+import { computed, ref, useId } from 'vue';
 import ThemeToggle from '@/components/ui/ThemeToggle.vue';
 import { useNotifications } from '@/composables/useNotifications';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
 const notifications = useNotifications();
+const notificationCount = computed(() => notifications.value.reduce((sum, item) => sum + (item.count || 1), 0));
 const settingsId = useId();
 const notificationsId = useId();
 const settingsPanel = ref(null);
@@ -37,7 +38,7 @@ function openNotification(item) {
     <button class="btn slim tool-icon" type="button" aria-label="Уведомления" title="Уведомления"
       data-tour="notifications-trigger" :popovertarget="notificationsId">
       <Bell :size="18" aria-hidden="true" />
-      <span v-if="notifications.length" class="notification-count" :aria-label="'Событий: ' + notifications.length">{{ Math.min(notifications.length, 99) }}</span>
+      <span v-if="notifications.length" class="notification-count" :aria-label="'Событий: ' + notificationCount">{{ Math.min(notificationCount, 99) }}</span>
     </button>
     <button class="btn slim tool-icon" type="button" aria-label="Настройки" title="Настройки"
       data-tour="settings-trigger" :popovertarget="settingsId">

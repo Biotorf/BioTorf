@@ -1,4 +1,6 @@
-import { computed } from 'vue';
+import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
+import { employeeMessagesApi } from '@/api/crmClient';
+import { authState } from '@/api/authClient';
 import { useDbStore } from '@/stores/db';
 import { useUiStore } from '@/stores/ui';
 import { useFormatters } from '@/composables/useFormatters';
@@ -10,8 +12,34 @@ export function useNotifications() {
 
   const isLate = (d) => d && new Date(d + 'T23:59:59') < new Date();
 
+  const unread = ref([]);
+  let timer;
+  let loading = false;
+  async function refreshUnread() {
+    if (!authState.token || loading || document.hidden) return;
+    loading = true;
+    try {
+      unread.value = await employeeMessagesApi.unread();
+    } catch { /* Keep the last known count while the API is unavailable. */ }
+    finally { loading = false; }
+  }
+  onMounted(() => {
+    refreshUnread();
+    timer = setInterval(refreshUnread, 12000);
+    window.addEventListener('focus', refreshUnread);
+    window.addEventListener('biotorf-employee-messages', refreshUnread);
+  });
+  onBeforeUnmount(() => {
+    clearInterval(timer);
+    window.removeEventListener('focus', refreshUnread);
+    window.removeEventListener('biotorf-employee-messages', refreshUnread);
+  });
+
   const items = computed(() => {
-    const out = [];
+    const out = unread.value.map(({ login, name, count }) => ({
+      sev: 'amber', title: 'Сообщения от ' + name, meta: 'Непрочитанных: ' + count, count,
+      open: () => ui.openEmployeeMessages(login),
+    }));
     for (const t of db.tasks) {
       if (t.status !== 'Выполнена' && isLate(t.due))
         out.push({ sev: 'red', title: `Просрочена задача: ${t.title}`, meta: `Исполнитель ${t.owner} · срок ${day(t.due)}`, open: () => ui.openRecord('task', t.id) });

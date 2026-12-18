@@ -80,6 +80,7 @@ import users
 import whatsapp_client
 import whatsapp_templates
 import tester_tools
+import employee_messages
 
 PROGRAMMER_LOGIN = users.norm_login(os.environ.get("CRM_PROGRAMMER_LOGIN", ""))
 
@@ -202,6 +203,7 @@ def media_path(media_id: str) -> Path | None:
 app = FastAPI(title="BIOTORF Business OS · Comms API", version="0.2.0")
 app.include_router(record_photos.router)
 app.include_router(department_tasks.router)
+app.include_router(employee_messages.router)
 app.include_router(manufacturing_api.router)
 if TESTER_MODE:
     app.include_router(tester_tools.router)
@@ -237,6 +239,7 @@ def _ensure_schema():
             crm.init_tables(conn)
             record_photos.init_tables(conn)
             users.init_tables(conn)
+            employee_messages.init_tables(conn)
         with store.connect() as conn:
             crm.backfill_card_numbers(conn)
         _ensure_channels_schema()

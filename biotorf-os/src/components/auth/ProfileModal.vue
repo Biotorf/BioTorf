@@ -1,6 +1,7 @@
 <script setup>
 // Модалка «Профиль сотрудника»: данные заполняет сам сотрудник.
 import { ref, onMounted } from 'vue';
+import { MessageCircle, Shield } from 'lucide-vue-next';
 import { authState, getMyProfile, saveMyProfile, changeMyPassword } from '@/api/authClient';
 import { useUiStore } from '@/stores/ui';
 
@@ -59,28 +60,34 @@ async function changePass() {
         <div class="avatar">{{ (p.name || loginName || '?')[0].toUpperCase() }}</div>
         <div>
           <b>{{ p.name || loginName }}</b>
-          <div class="muted">{{ roleName }} · логин {{ loginName }}</div>
+          <div v-if="p.position">{{ p.position }}</div>
+          <div class="muted">{{ roleName }} · {{ loginName }}</div>
         </div>
       </div>
 
+      <button v-if="authState.token && role !== 'pending'" type="button" class="btn messages" @click="ui.openEmployeeMessages()">
+        <MessageCircle :size="18" aria-hidden="true" /> Переписка с коллегами
+      </button>
+      <form class="profile-fields" @submit.prevent="save">
       <label class="fl">Имя<input v-model="p.name" class="input" placeholder="Иван Петров" /></label>
       <label class="fl">Должность<input v-model="p.position" class="input" placeholder="Агроном-консультант" /></label>
       <label class="fl">Телефон<input v-model="p.phone" class="input" placeholder="+7 900 000-00-00" /></label>
       <label class="fl">E-mail<input v-model="p.email" class="input" placeholder="name@biotorf.ru" /></label>
-      <label class="fl">О себе / заметки<textarea v-model="p.note" class="input" rows="3" placeholder="Регион, специализация…"></textarea></label>
+      <label class="fl full">О себе / заметки<textarea v-model="p.note" class="input" rows="3" placeholder="Регион, специализация…"></textarea></label>
 
-      <p v-if="error" class="msg err">{{ error }}</p>
-      <p v-if="saved" class="msg ok">Профиль сохранён ✓</p>
-      <p v-if="role === 'pending'" class="msg wait">
+      <p v-if="error" class="msg err full" role="alert">{{ error }}</p>
+      <p v-if="saved" class="msg ok full" role="status">Профиль сохранён ✓</p>
+      <p v-if="role === 'pending'" class="msg wait full">
         ⏳ Учётная запись ожидает подтверждения роли генеральным директором.
         Данные профиля видны директору в разделе «Сотрудники» — после выдачи роли
         откроется доступ к системе.
       </p>
 
-      <div class="row">
-        <button class="btn primary" :disabled="saving" @click="save">{{ saving ? 'Сохранение…' : 'Сохранить' }}</button>
-        <button class="btn ghost slim" @click="showPass = !showPass">{{ showPass ? 'Отменить' : 'Сменить пароль' }}</button>
+      <div class="row full">
+        <button class="btn primary" type="submit" :disabled="saving">{{ saving ? 'Сохранение…' : 'Сохранить' }}</button>
+        <button class="btn ghost slim" type="button" @click="showPass = !showPass"><Shield :size="15" aria-hidden="true" /> {{ showPass ? 'Отменить' : 'Сменить пароль' }}</button>
       </div>
+      </form>
 
       <div v-if="showPass" class="passbox">
         <label class="fl">Текущий пароль<input v-model="oldPass" type="password" class="input" autocomplete="current-password" /></label>
@@ -94,9 +101,9 @@ async function changePass() {
 </template>
 
 <style scoped>
-.profile{display:flex;flex-direction:column;gap:10px;min-width:300px}
-.head{display:flex;align-items:center;gap:12px;margin-bottom:4px}
-.avatar{width:44px;height:44px;border-radius:50%;background:#214f37;color:#fff;display:grid;place-items:center;font-size:19px;font-weight:700}
+.profile{display:flex;flex-direction:column;gap:14px;min-width:0}
+.head{display:flex;align-items:center;gap:13px;padding:14px;background:var(--surface-soft);border-radius:14px}
+.avatar{width:52px;height:52px;flex:none;border-radius:14px;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;font-size:19px;font-weight:700}
 .fl{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--muted)}
 .muted{color:var(--muted);font-size:12px}
 .msg{font-size:12px;margin:0;padding:7px 10px;border-radius:8px;background:var(--warning-soft);border:1px solid var(--warning-border);color:var(--warning-ink)}
@@ -104,4 +111,10 @@ async function changePass() {
 .msg.ok{background:var(--accent-soft);border-color:var(--accent-border);color:var(--accent-ink)}
 .row{display:flex;gap:8px;align-items:center;margin-top:4px}
 .passbox{display:flex;flex-direction:column;gap:8px;border-top:1px dashed #d8e2dc;padding-top:10px}
+.head b{display:block;font-size:18px}
+.messages,.row .ghost{display:inline-flex;align-items:center;gap:7px;justify-content:center}
+.messages{align-self:flex-start}
+.profile-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.full{grid-column:1/-1}
+@media(max-width:450px){.profile-fields{grid-template-columns:1fr}}
 </style>

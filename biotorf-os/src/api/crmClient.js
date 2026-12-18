@@ -56,3 +56,14 @@ export const testerApi = {
 function testerRecordPath(table, id) {
   return '/api/tester/tables/' + [table, id].map(encodeURIComponent).join('/');
 }
+
+const employeeMessagesPath = '/api/employee-messages';
+const employeeThread = (peer) => employeeMessagesPath + '/threads/' + encodeURIComponent(peer);
+export const employeeMessagesApi = {
+  people: () => req(employeeMessagesPath + '/people'),
+  unread: () => req(employeeMessagesPath + '/unread', { cache: 'no-store' }),
+  thread: (peer, older) => req(employeeThread(peer) +
+    (older ? '?' + new URLSearchParams({ before: older.createdAt, before_id: older.id }) : ''), { cache: 'no-store' }),
+  send: (peer, text) => req(employeeThread(peer), { method: 'POST', body: JSON.stringify({ text }) }),
+  read: (peer, ids) => req(employeeThread(peer) + '/read', { method: 'POST', body: JSON.stringify({ ids }) }),
+};

@@ -93,6 +93,9 @@ export const useUiStore = defineStore('ui', {
     openManual(section = 'start') {
       this.openModal('Справка BioTorf', () => import('@/components/ui/ManualPanel.vue'), { section });
     },
+    openEmployeeMessages(initialPeer = '') {
+      this.openModal('Переписка с коллегами', () => import('@/components/auth/EmployeeMessages.vue'), { initialPeer });
+    },
     openMyProfile() {
       // модалка профиля сотрудника — открывается из мини-профиля топбара
       this.openModal('Мой профиль', () => import('@/components/auth/ProfileModal.vue'), {});
