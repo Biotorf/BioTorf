@@ -20,23 +20,23 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #111b17;
-  --panel: #1a2822;
-  --ink: #ecf5ef;
-  --muted: #acc1b5;
-  --border: #354b40;
-  --green: #86d5ae;
-  --mint: #233e31;
-  --focus-ring: #8be2b5;
-  --surface-soft: #20322a;
-  --surface-hover: #2b4135;
-  --control-border: #4a6557;
-  --accent-ink: #a3e4bd;
-  --accent-soft: #244638;
-  --accent-border: #4c795f;
-  --primary: #86d5ae;
-  --primary-hover: #a4e7c4;
-  --primary-ink: #102a1d;
+  --bg: #121317;
+  --panel: #1d1f24;
+  --ink: #f0f1f3;
+  --muted: #adb0ba;
+  --border: #353841;
+  --green: hsl(var(--theme-hue, 153) 55% 69%);
+  --mint: #2b2d35;
+  --focus-ring: hsl(var(--theme-hue, 153) 65% 76%);
+  --surface-soft: #24262d;
+  --surface-hover: #30333b;
+  --control-border: #4d515e;
+  --accent-ink: hsl(var(--theme-hue, 153) 65% 81%);
+  --accent-soft: hsl(var(--theme-hue, 153) 20% 22%);
+  --accent-border: hsl(var(--theme-hue, 153) 28% 41%);
+  --primary: var(--green);
+  --primary-hover: var(--accent-ink);
+  --primary-ink: #15161b;
   --warning-ink: #f4ce90;
   --warning-soft: #3c3022;
   --warning-border: #72593e;
@@ -51,6 +51,11 @@
   --shadow-lift: 0 8px 24px rgba(0, 0, 0, .28);
   --elevation: 0 16px 52px rgba(0, 0, 0, .47);
 }
+
+:root[data-accent="violet"] { --theme-hue: 270; }
+:root[data-accent="blue"] { --theme-hue: 215; }
+:root[data-accent="amber"] { --theme-hue: 38; }
+:root[data-accent="rose"] { --theme-hue: 336; }
 
 /* Shared surfaces and controls still used by the app's existing stylesheets. */
 html[data-theme="dark"] ::selection { background: var(--primary); color: var(--primary-ink); }

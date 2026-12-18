@@ -1,6 +1,13 @@
 <script setup>
 import { onBeforeUnmount, onMounted, ref } from 'vue';
 
+const accent = ref(document.documentElement.dataset.accent || 'green');
+const accents = { green: 'Зелёный', violet: 'Фиолетовый', blue: 'Синий', amber: 'Янтарный', rose: 'Розовый' };
+function setAccent() {
+  document.documentElement.dataset.accent = accent.value;
+  try { localStorage.setItem('biotorf.theme.accent', accent.value); } catch { /* Storage is optional. */ }
+}
+
 const dark = ref(document.documentElement.dataset.theme === 'dark');
 function update({ detail }) { dark.value = detail === 'dark'; }
 function toggle() {
@@ -11,6 +18,7 @@ onBeforeUnmount(() => window.removeEventListener('biotorf:theme-changed', update
 </script>
 
 <template>
+  <div class="theme-settings">
   <button type="button" class="btn slim theme-toggle" role="switch" aria-label="Тёмная тема" :aria-checked="dark"
     :title="dark ? 'Включить светлую тему' : 'Включить тёмную тему'" data-tour="theme-switch" @click="toggle">
     <svg v-if="dark" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true">
@@ -22,9 +30,16 @@ onBeforeUnmount(() => window.removeEventListener('biotorf:theme-changed', update
     </svg>
     <span>Тёмная тема</span>
   </button>
+  <select v-if="dark" v-model="accent" class="select accent-select" aria-label="Акцент тёмной темы" @change="setAccent">
+    <option v-for="(label, value) in accents" :key="value" :value="value">{{ label }}</option>
+  </select>
+  </div>
 </template>
 
 <style scoped>
+.theme-settings { display: inline-flex; gap: 5px; align-items: center; flex-wrap: wrap; }
+.accent-select { width: auto; min-height: 38px; max-width: 130px; }
+
 .theme-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 38px; min-height: 38px; white-space: nowrap; }
 .theme-toggle[aria-checked="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-ink); }
 .theme-toggle svg { width: 18px; height: 18px; flex: none; }

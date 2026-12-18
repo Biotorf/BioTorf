@@ -98,6 +98,7 @@ export const useDbStore = defineStore('db', {
       crmSyncError: null,
       serverOnline: false,
       editableDictionaries: null,
+      hiddenDictionaryOptions: {},
     };
   },
   getters: {
@@ -778,12 +779,13 @@ export const useDbStore = defineStore('db', {
       const shared = Array.isArray(result.editable) ? result.values : result;
       const editable = Array.isArray(result.editable) ? new Set(result.editable) : null;
       this.editableDictionaries = editable;
+      this.hiddenDictionaryOptions = result.hidden || {};
       const pending = {};
       for (const [key, values] of Object.entries(this.data.lists || {})) {
         if (!Object.hasOwn(DEFAULT_LISTS, key) || (editable && !editable.has(key))) continue;
         const defaults = key === 'regions' ? [...DEFAULT_LISTS.regions, ...OLD_REGION_PRESETS] : DEFAULT_LISTS[key];
         const known = new Set(mergeDictionaryValues(defaults, shared[key]).map(dictionaryKey));
-        const local = mergeDictionaryValues(values).filter((value) => value.length <= 500 && !known.has(dictionaryKey(value)));
+        const local = mergeDictionaryValues(values).filter((value) => value.length <= 500 && !known.has(dictionaryKey(value)) && !this.isListOptionHidden(key, value));
         if (local.length) pending[key] = local;
       }
       // Читать общий справочник можно независимо от права на загрузку старых локальных значений.
@@ -795,6 +797,12 @@ export const useDbStore = defineStore('db', {
         if (error.status !== 403) throw error;
       }
     },
+    isListOptionHidden(listKey, value) {
+      return (this.hiddenDictionaryOptions[listKey] || []).some((hidden) => dictionaryKey(hidden) === dictionaryKey(String(value)));
+    },
+    async removeListItem(listKey, value) {
+      this.hiddenDictionaryOptions = await crmApi.hideOption(listKey, value);
+    },
     canAddListItem(listKey) {
       return Object.hasOwn(DEFAULT_LISTS, listKey)
         && (this.editableDictionaries === null || this.editableDictionaries.has(listKey));
@@ -803,7 +811,9 @@ export const useDbStore = defineStore('db', {
       const label = String(value ?? '').trim();
       if (!label) throw new Error('Введите значение для справочника.');
       if (!apiOn() && !(await checkApi({ force: true }))) throw new Error('Сервер недоступен. Значение не сохранено в общем справочнике.');
-      const shared = await crmApi.addOptions({ [listKey]: [label] });
+      const shared = await crmApi.addOptions({ [listKey]: [label] }, true);
+      this.hiddenDictionaryOptions[listKey] = (this.hiddenDictionaryOptions[listKey] || [])
+        .filter((value) => dictionaryKey(value) !== dictionaryKey(label));
       this.mergeListOptions(shared);
       return (shared[listKey] || []).find((v) => dictionaryKey(v) === dictionaryKey(label)) || label;
     },
@@ -822,7 +832,8 @@ export const useDbStore = defineStore('db', {
         .filter((record) => listKey !== 'suppliers' || table !== 'logistics' || record.kind === 'supply')
         .map((record) => record?.[key]));
       const values = mergeDictionaryValues(this.data.lists?.[listKey], recorded).sort((a, b) => a.localeCompare(b, 'ru'));
-      return listKey === 'regions' ? mergeDictionaryValues(KYRGYZSTAN_REGIONS, values) : values;
+      return (listKey === 'regions' ? mergeDictionaryValues(KYRGYZSTAN_REGIONS, values) : values)
+        .filter((value) => !this.isListOptionHidden(listKey, value));
     },
     async wipeCollection(coll) {
       if (!SYNC_COLLECTIONS.includes(coll)) throw new Error('Неизвестная таблица: ' + coll);

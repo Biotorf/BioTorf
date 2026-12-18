@@ -79,11 +79,31 @@ def get_options(conn) -> dict:
     }
     for record in list_records(conn, OPTION_COLLECTION):
         value = record["value"]
+        if record.get("hidden"):
+            options.setdefault(record["listKey"], {}).pop(value.casefold(), None)
+            continue
         options.setdefault(record["listKey"], {}).setdefault(value.casefold(), value)
     return {key: list(values.values()) for key, values in options.items()}
 
 
-def add_options(conn, options: dict) -> dict:
+def hidden_options(conn):
+    hidden = {}
+    for record in list_records(conn, OPTION_COLLECTION):
+        if record.get("hidden"):
+            hidden.setdefault(record["listKey"], []).append(record["value"])
+    return hidden
+
+
+def hide_option(conn, key, raw):
+    if key not in OPTION_LISTS or not isinstance(raw, str) or not (value := raw.strip()) or len(value) > 500:
+        raise ValueError("Укажите справочник и значение.")
+    identity = hashlib.sha256(f"{key}:{value.casefold()}".encode()).hexdigest()
+    with write_transaction(conn) as tx:
+        _write(tx, OPTION_COLLECTION, {"listKey": key, "value": value, "hidden": True}, identity)
+        return hidden_options(tx)
+
+
+def add_options(conn, options: dict, *, restore=False) -> dict:
     rows = []
     for key, values in options.items():
         if key not in OPTION_LISTS or not isinstance(values, list):
@@ -97,8 +117,9 @@ def add_options(conn, options: dict) -> dict:
 
     with write_transaction(conn) as tx:
         tx.executemany(
-            "INSERT INTO crm_records (id, coll, data, updated) VALUES (?,?,?,?) "
-            "ON CONFLICT(coll,id) DO NOTHING",
+            "INSERT INTO crm_records (id, coll, data, updated) VALUES (?,?,?,?) " +
+            ("ON CONFLICT(coll,id) DO UPDATE SET data=excluded.data, updated=excluded.updated"
+             if restore else "ON CONFLICT(coll,id) DO NOTHING"),
             rows,
         )
         return get_options(tx)

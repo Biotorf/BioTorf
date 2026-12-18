@@ -476,7 +476,7 @@ async def _auth_middleware_inner(request: Request, call_next, path: str):
             if not auth.can_write_crm_collection(role, crm_path[0]):
                 return JSONResponse(status_code=403, content={"detail": f"Роль не может изменять таблицу «{crm_path[0]}»"})
         elif (path.rstrip("/"), request.method) in {
-            ("/api/crm/state", "PUT"), ("/api/crm/options", "POST"),
+            ("/api/crm/state", "PUT"), ("/api/crm/options", "POST"), ("/api/crm/options/hide", "POST"),
         }:
             pass  # Права на отдельные таблицы и справочники проверяются по телу запроса.
         else:
@@ -1670,21 +1670,34 @@ def _editable_crm_options(role: str) -> set[str]:
 def crm_options(request: Request, includePermissions: bool = False):
     with closing(store.connect()) as conn:
         values = crm.get_options(conn)
+        hidden = crm.hidden_options(conn) if includePermissions else {}
     if includePermissions:
-        return {"values": values, "editable": sorted(_editable_crm_options(request.state.role))}
+        return {"values": values, "hidden": hidden, "editable": sorted(_editable_crm_options(request.state.role))}
     return values
 
 
 @app.post("/api/crm/options")
-def crm_add_options(body: dict, request: Request):
+def crm_add_options(body: dict, request: Request, restore: bool = False):
     forbidden = crm.OPTION_LISTS.intersection(body) - _editable_crm_options(request.state.role)
     if forbidden:
         raise HTTPException(403, "Роль не позволяет пополнять этот справочник.")
     try:
         with closing(store.connect()) as conn:
-            return crm.add_options(conn, body)
+            return crm.add_options(conn, body, restore=restore)
     except ValueError as e:
         raise HTTPException(422, str(e))
+
+
+@app.post("/api/crm/options/hide")
+def crm_hide_option(body: dict, request: Request):
+    key = body.get("listKey")
+    if not isinstance(key, str) or key not in _editable_crm_options(request.state.role):
+        raise HTTPException(403, "Роль не позволяет изменять этот справочник.")
+    try:
+        with closing(store.connect()) as conn:
+            return crm.hide_option(conn, key, body.get("value"))
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
 
 
 @app.post("/api/crm/seed")

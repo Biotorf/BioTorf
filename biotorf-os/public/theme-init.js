@@ -30,3 +30,11 @@
   preference.addEventListener('change', () => { if (!valid(selected)) apply(); });
   apply();
 })();
+
+
+try {
+  const accent = localStorage.getItem('biotorf.theme.accent');
+  if (['green', 'violet', 'blue', 'amber', 'rose'].includes(accent)) {
+    document.documentElement.dataset.accent = accent;
+  }
+} catch { /* Storage is optional. */ }

@@ -28,6 +28,7 @@ const draftInput = ref(null);
 const query = ref('');
 const draft = ref('');
 const adding = ref(false);
+const managing = ref(false);
 const creatingRecord = ref(false);
 const RecordEditor = defineAsyncComponent(() => import('@/components/CrmRowModal.vue'));
 const saving = ref(false);
@@ -46,6 +47,7 @@ const options = computed(() => {
   for (const item of [...props.options, ...(db.data.lists?.[props.listKey] || [])]) {
     const value = item?.value ?? item;
     if ((typeof value !== 'string' && typeof value !== 'number') || value === '') continue;
+    if (props.listKey && db.isListOptionHidden(props.listKey, value)) continue;
     const key = String(value);
     if (!byValue.has(key)) byValue.set(key, { key, value, label: String(item?.label ?? value), searchText: String(item?.searchText ?? '') });
   }
@@ -90,6 +92,20 @@ async function toggleAdd() {
   adding.value = true;
   await nextTick();
   draftInput.value?.focus();
+}
+
+async function removeOption(value) {
+  saving.value = true;
+  error.value = '';
+  emit('busy-change', true);
+  try {
+    await db.removeListItem(props.listKey, value);
+  } catch (failure) {
+    error.value = failure.message || 'Не удалось удалить значение из справочника.';
+  } finally {
+    saving.value = false;
+    emit('busy-change', false);
+  }
 }
 
 function closeRecord() {
@@ -148,6 +164,18 @@ async function saveOption() {
         :aria-expanded="listKey ? adding : undefined" :title="listKey ? 'Добавить значение в справочник' : 'Создать связанную запись'"
         @click="toggleAdd">＋</button>
     </div>
+    <details v-if="listKey && canAdd" class="dictionary-manager" :open="managing"
+      @toggle="managing = $event.target.open">
+      <summary>Управление списком</summary>
+      <ul>
+        <li v-for="option in filtered.filter((item) => !db.isListOptionHidden(listKey, item.value))" :key="option.key">
+          <button type="button" class="btn slim danger-text" :disabled="disabled || saving"
+            :aria-label="'Удалить из списка ' + option.label" @click="removeOption(option.value)">×</button>
+          <span>{{ option.label }}</span>
+        </li>
+      </ul>
+      <div v-if="error && !adding" class="select-error" role="alert">{{ error }}</div>
+    </details>
     <div v-if="filtered.length > renderedOptions.length" class="select-help" role="status">
       Показаны первые 100 из {{ filtered.length }}. Уточните поиск.
     </div>
@@ -171,6 +199,11 @@ async function saveOption() {
 </template>
 
 <style scoped>
+.dictionary-manager { font-size: 12px; }
+.dictionary-manager summary { cursor: pointer; color: var(--muted); }
+.dictionary-manager ul { list-style: none; margin: 4px 0; padding: 0; max-height: 180px; overflow: auto; }
+.dictionary-manager li { display: flex; align-items: center; gap: 6px; margin-block: 4px; }
+
 .crm-select { display: grid; gap: 5px; min-width: 0; }
 .control-row { display: flex; gap: 5px; align-items: stretch; min-width: 0; }
 .crm-select .input { min-width: 0; width: 100%; }
