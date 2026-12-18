@@ -19,14 +19,21 @@ function batchDate(value) {
   return [day(value.slice(0, 10)), time].filter(Boolean).join(' ');
 }
 const rowOpen = ref(null);
-const receiptError = ref('');
-onMounted(async () => {
+const syncing = ref(true);
+const syncError = ref('');
+async function refreshReceipts() {
+  syncing.value = true;
+  syncError.value = '';
   try {
-    await db.syncLogistics({ uploadPending: !trainingActive.value });
+    if (!await db.syncLogistics({ uploadPending: !trainingActive.value })) throw new Error();
   } catch {
-    receiptError.value = 'Не удалось обновить данные приёмки сырья.';
+    syncError.value = 'Не удалось обновить данные приёмки сырья.';
+  } finally {
+    syncing.value = false;
   }
-});
+}
+onMounted(refreshReceipts);
+const display = ref('cards');
 const statusFilter = ref('Все');
 const source = computed(() => db.data.production || []);
 const statuses = computed(() => ['Все', ...statusOptions('production', source.value)]);
@@ -51,15 +58,24 @@ const rows = computed(() => source.value.filter((row) => statusFilter.value === 
       @close="rowOpen = null"
     />
 
-    <p v-if="receiptError" class="danger-text" role="alert">{{ receiptError }}</p>
+    <p v-if="syncing" role="status">Обновляем данные приёмки сырья…</p>
+    <div v-if="syncError" class="note">
+      <span class="danger-text" role="alert">{{ syncError }}</span>
+      <button type="button" class="btn slim" @click="refreshReceipts">Повторить</button>
+    </div>
     <div class="toolbar">
       <label>Статус
         <select v-model="statusFilter" class="select"><option v-for="status in statuses" :key="status">{{ status }}</option></select>
       </label>
       <a href="#/products">Товары и рецептуры</a>
       <a href="#/shipments?kind=supply">Поступления сырья</a>
+      <div class="actionbar" role="group" aria-label="Вид списка">
+        <button v-for="option in [{ id: 'cards', label: 'Карточки' }, { id: 'table', label: 'Таблица' }]" :key="option.id"
+          type="button" class="btn slim" :class="{ primary: display === option.id }"
+          :aria-pressed="display === option.id" @click="display = option.id">{{ option.label }}</button>
+      </div>
     </div>
-    <div v-if="rows.length" class="batch-grid">
+    <div v-if="display === 'cards' && rows.length" class="batch-grid">
       <article v-for="row in rows" :key="row.id" class="panel batch">
         <header>
           <h2>{{ db.skuById(row.sku)?.name || row.product || 'Производственная партия' }}</h2>
@@ -76,11 +92,10 @@ const rows = computed(() => source.value.filter((row) => statusFilter.value === 
         </div>
       </article>
     </div>
-    <p v-else class="empty">Партий по этому фильтру пока нет.</p>
-    <details class="panel full-table">
-      <summary>Таблица производства</summary>
+    <p v-if="display === 'cards' && !rows.length && !syncing && !syncError" class="empty">Партий по этому фильтру пока нет.</p>
+    <div v-if="display === 'table' && (rows.length || (!syncing && !syncError))" class="full-table">
       <CrmDataTable coll="production" :rows="rows" empty="Партий нет." />
-    </details>
+    </div>
   </section>
 </template>
 

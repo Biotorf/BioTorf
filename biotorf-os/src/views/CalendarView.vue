@@ -30,8 +30,8 @@ const events = computed(() => {
   for (const f of db.farms) if (f.next) ev.push({ date: f.next, title: `Контакт: ${f.name}`, kind: 'farm', id: f.id, meta: 'Хозяйство · следующий контакт' });
   for (const l of db.leads) if (l.next) ev.push({ date: l.next, title: `Лид: ${l.name}`, kind: 'lead', id: l.id, meta: `Лид · ${l.owner} · ${l.status}` });
   for (const j of db.journeys) if (j.next) ev.push({ date: j.next, title: `Маршрут ${j.id}: ${j.stage}`, kind: 'journey', id: j.id, meta: 'Сквозной процесс · следующее действие' });
-  for (const sh of db.shipments) if (sh.plannedDate) ev.push({ date: sh.plannedDate, title: `Отгрузка ${sh.number}`, kind: 'shipment', id: sh.id, meta: `Доставка · ${sh.carrier || ''}` });
-  return ev.sort((a, b) => a.date.localeCompare(b.date));
+  for (const sh of db.shipments) if (sh.planDate || sh.plannedDate) ev.push({ date: sh.planDate || sh.plannedDate, title: `Отгрузка ${sh.number}`, kind: 'shipment', id: sh.id, meta: `Доставка · ${sh.carrier || ''}` });
+  return ev.map((event) => ({ ...event, date: event.date.slice(0, 10) })).sort((a, b) => a.date.localeCompare(b.date));
 });
 
 const byDate = computed(() => {
@@ -59,15 +59,17 @@ const periodLabel = computed(() => {
 
 const periodEvents = computed(() => {
   const cs = cells.value;
-  const lo = iso(cs[0]), hi = iso(cs[cs.length - 1]);
+  const a = anchor.value;
+  const lo = iso(mode.value === 'Месяц' ? new Date(a.getFullYear(), a.getMonth(), 1) : cs[0]);
+  const hi = iso(mode.value === 'Месяц' ? new Date(a.getFullYear(), a.getMonth() + 1, 0) : cs.at(-1));
   return events.value.filter((e) => e.date >= lo && e.date <= hi);
 });
 
 function shift(n) {
-  const a = new Date(anchor.value);
-  if (mode.value === 'День') addDays(a, n) && Object.assign(a, addDays(a, n));
-  const d = mode.value === 'День' ? n : mode.value === 'Неделя' ? n * 7 : n * 30;
-  ui.calAnchor = addDays(anchor.value, d);
+  const a = anchor.value;
+  ui.calAnchor = mode.value === 'Месяц'
+    ? new Date(a.getFullYear(), a.getMonth() + n, 1)
+    : addDays(a, mode.value === 'Неделя' ? n * 7 : n);
 }
 function today() { ui.calAnchor = new Date(); }
 function openEvent(e) {
@@ -84,19 +86,19 @@ function openEvent(e) {
       <div>
         <h1>Календарь</h1>
         <ManualLink />
-        <div class="subtitle">{{ periodLabel }} · всего событий: {{ events.length }}</div>
+        <div class="subtitle">{{ periodLabel }} · всего событий: {{ periodEvents.length }}</div>
       <BackendBadge />
       </div>
-      <div style="display:flex;gap:8px;align-items:center">
+      <div class="actionbar calendar-actions">
         <button class="btn slim" @click="ui.go(ui.calendarPrev || 'dashboard')">← Назад</button>
-        <select class="select" v-model="ui.calMode" style="max-width:130px"><option v-for="m in MODES" :key="m">{{ m }}</option></select>
-        <button class="btn slim" @click="shift(-1)">‹</button>
+        <select aria-label="Период календаря" class="select" v-model="ui.calMode" style="max-width:130px"><option v-for="m in MODES" :key="m">{{ m }}</option></select>
+        <button class="btn slim" aria-label="Предыдущий период" @click="shift(-1)">‹</button>
         <button class="btn slim" @click="today()">Сегодня</button>
-        <button class="btn slim" @click="shift(1)">›</button>
+        <button class="btn slim" aria-label="Следующий период" @click="shift(1)">›</button>
       </div>
     </div>
 
-    <section class="panel">
+    <section class="panel calendar-grid">
       <div v-if="mode !== 'День'" class="table" style="border:none">
         <div style="display:grid;grid-template-columns:repeat(7,1fr);text-align:center;font-weight:600;padding:6px 0">
           <span v-for="w in WEEKDAYS" :key="w">{{ w }}</span>
@@ -105,13 +107,14 @@ function openEvent(e) {
       <div :style="{ display:'grid', gridTemplateColumns: mode==='День' ? '1fr' : 'repeat(7,1fr)', gap:'1px', background:'var(--border)' }">
         <div v-for="c in cells" :key="c.toISOString()" class="cal-cell" :class="{ other: c.getMonth() !== anchor.getMonth() && mode==='Месяц', today: sameDay(c, new Date()) }">
           <div class="mini" style="font-weight:600">{{ c.getDate() }}</div>
-          <div
+          <button
+            type="button"
             v-for="(e, i) in (byDate[iso(c)] || []).slice(0, 9)"
             :key="e.id + i"
             class="cal-ev"
             :title="e.meta"
             @click="openEvent(e)"
-          >{{ e.title }}</div>
+          >{{ e.title }}</button>
           <div v-if="(byDate[iso(c)] || []).length > 9" class="mini">…ещё {{ byDate[iso(c)].length - 9 }}</div>
         </div>
       </div>
@@ -119,27 +122,29 @@ function openEvent(e) {
 
     <section class="panel" style="margin-top:14px">
       <div class="panel-head"><div class="panel-title">События периода</div></div>
-      <table class="table">
-        <thead><tr><th>Дата</th><th>Событие</th><th>Тип</th></tr></thead>
-        <tbody>
-          <tr v-for="(e, i) in periodEvents" :key="e.id + '-' + i" class="row-click" @click="openEvent(e)">
-            <td>{{ day(e.date) }}</td>
-            <td><b>{{ e.title }}</b></td>
-            <td class="mini">{{ e.meta }}</td>
-          </tr>
-          <tr v-if="!periodEvents.length"><td colspan="3" class="empty">В выбранном периоде событий нет</td></tr>
-        </tbody>
-      </table>
+      <p v-if="!periodEvents.length" class="empty">В выбранном периоде событий нет</p>
+      <ul v-else class="agenda">
+        <li v-for="(e, i) in periodEvents" :key="e.id + '-' + i">
+          <button type="button" @click="openEvent(e)">
+            <time :datetime="e.date">{{ day(e.date) }}</time>
+            <span><strong>{{ e.title }}</strong><small>{{ e.meta }}</small></span>
+          </button>
+        </li>
+      </ul>
     </section>
   </div>
 </template>
 
 <style scoped>
-.cal-cell { background: #fff; min-height: 92px; padding: 6px; overflow: hidden; }
-.cal-cell.other { background: #f6f7f8; color: #9ca3af; }
-.cal-cell.today { outline: 2px solid #1f7a3f; outline-offset: -2px; }
-.cal-ev { font-size: 11px; line-height: 1.25; background: #e8f3ec; border-left: 3px solid #1f7a3f; border-radius: 3px; padding: 1px 4px; margin-top: 3px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.cal-ev:hover { background: #d6eadd; }
-.row-click { cursor: pointer; }
-.row-click:hover td { background: rgba(31, 122, 63, 0.06); }
+.cal-cell { background: var(--panel); min-height: 92px; padding: 6px; overflow: hidden; }
+.cal-cell.other { background: var(--surface-soft); color: var(--muted); }
+.cal-cell.today { outline: 2px solid var(--green); outline-offset: -2px; }
+.cal-ev { display: block; width: 100%; text-align: start; color: var(--ink); border: 0; font-size: 11px; line-height: 1.25; background: var(--accent-soft); border-left: 3px solid var(--green); border-radius: 3px; padding: 1px 4px; margin-top: 3px; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-ev:hover { background: var(--surface-hover); }
+.agenda { list-style: none; padding: 0; margin: 0; }
+.agenda button { display: grid; grid-template-columns: minmax(74px, auto) 1fr; gap: 12px; width: 100%; text-align: start; padding: 10px 6px; border: 0; border-top: 1px solid var(--border); color: var(--ink); background: transparent; }
+.agenda button:hover { background: var(--surface-hover); }
+.agenda small { display: block; color: var(--muted); }
+.calendar-actions { flex-wrap: wrap; }
+@media (max-width: 720px) { .calendar-grid { display: none; } }
 </style>

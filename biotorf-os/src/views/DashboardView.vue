@@ -9,8 +9,34 @@ import StatusPill from '@/components/ui/StatusPill.vue';
 const db = useDbStore();
 const ui = useUiStore();
 const { day, money } = useFormatters();
-const { canEditCollection, canSeeFarm } = usePermissions();
-const scope = ref('all');
+const { ROLES, canEditCollection, canSeeFarm } = usePermissions();
+const profiles = {
+  sales: { metrics: [0, 1], sales: true, inbox: true, links: [4, 5] },
+  sales_head: { metrics: [0, 1, 2], sales: true, inbox: true, links: [4, 5] },
+  dispatcher: { metrics: [0, 1], sales: true, inbox: true, links: [4, 5] },
+  production: { metrics: [3, 1], links: [6, 1] },
+  warehouse: { metrics: [1, 3], links: [1, 0, 2] },
+  logistics: { metrics: [4, 1], links: [2, 0] },
+  finance: { metrics: [2, 1], links: [7, 5] },
+  agronomist: { metrics: [1], inbox: true, links: [8] },
+  marketing: { metrics: [1], inbox: true, links: [9] },
+};
+const management = { metrics: [0, 1, 2, 3], sales: true, inbox: true, links: [0, 1, 2, 3] };
+const profile = computed(() => profiles[ui.role] ||
+  (['director', 'operations', 'programmer'].includes(ui.role) ? management : { metrics: [1], links: [] }));
+const scope = ref(profile.value === management || ui.role === 'sales_head' ? 'all' : 'mine');
+const shortcuts = [
+  ['Поступления сырья', 'Документы закупки и приёмки', '#/shipments?kind=supply'],
+  ['Склад', 'Партии, остатки и резервы', '#/warehouse'],
+  ['Отгрузки', 'Доставка готовой продукции', '#/shipments?kind=dispatch'],
+  ['Автоматизация', 'Правила и история выполнения', '#/automation'],
+  ['Клиенты', 'Карточки и история работы', '#/crm'],
+  ['Заказы', 'Список заказов', '#/orders'],
+  ['Производство', 'Планы и выпуск по рецептуре', '#/production'],
+  ['Счета и платежи', 'Выставление и учёт оплаты', '#/finance'],
+  ['Пилоты', 'Контроль агрономических испытаний', '#/pilots'],
+  ['Соцсети', 'План публикаций', '#/social'],
+];
 const normalize = (value) => String(value ?? '').trim().toLowerCase();
 const myNames = computed(() => [ui.login, ui.name].map(normalize).filter(Boolean));
 const belongsToMe = (record) => myNames.value.includes(normalize(record.owner));
@@ -21,9 +47,9 @@ const canceledInvoice = new Set(['Отменён', 'Отменен']);
 const dueOrder = (a, b) => String(a.due || a.next || '9999').localeCompare(String(b.due || b.next || '9999'));
 
 const activeTasks = computed(() => db.tasks.filter((task) => !doneTask.has(task.status)));
-const tasks = computed(() => activeTasks.value.filter((task) => scope.value === 'all' || belongsToMe(task))
-  .sort(dueOrder).slice(0, 6));
-const dueTasks = computed(() => activeTasks.value.filter(({ due }) => isLate(due)).length);
+const scopedTasks = computed(() => activeTasks.value.filter((task) => scope.value === 'all' || belongsToMe(task)));
+const tasks = computed(() => scopedTasks.value.slice().sort(dueOrder).slice(0, 6));
+const dueTasks = computed(() => scopedTasks.value.filter(({ due }) => isLate(due)).length);
 const activeSales = computed(() => db.journeys.filter((sale) => !stoppedSale.has(sale.stage) && visibleFarm(sale.farmId)));
 const sales = computed(() => activeSales.value.slice().sort(dueOrder).slice(0, 5));
 const invoices = computed(() => db.invoices.filter((invoice) => !canceledInvoice.has(invoice.status) && visibleFarm(invoice.farmId))
@@ -32,12 +58,14 @@ const plans = computed(() => (db.data.production || []).filter(({ status }) => [
 const readyToShip = computed(() => db.shipments.filter((item) => !item.received && visibleFarm(item.farmId) &&
   !['Отменена', 'Получено клиентом'].includes(item.status)).length);
 
-const metrics = computed(() => [
+const allMetrics = computed(() => [
   { label: 'Активные продажи', value: activeSales.value.length, href: '#/journey', detail: 'Открыть маршруты', tone: 'mint' },
-  { label: 'Открытые задачи', value: activeTasks.value.length, href: '#/tasks', detail: `Просрочено: ${dueTasks.value}`, tone: 'blue' },
+  { label: 'Открытые задачи', value: scopedTasks.value.length, href: '#/tasks', detail: `Просрочено: ${dueTasks.value}`, tone: 'blue' },
   { label: 'К получению', value: money(invoices.value.reduce((a, b) => a + b, 0)), href: '#/finance', detail: `Счетов с остатком: ${invoices.value.length}`, tone: 'sand' },
   { label: 'Планы выпуска', value: plans.value, href: '#/production', detail: 'Запланировано или в работе', tone: 'lilac' },
+  { label: 'Открытые отгрузки', value: readyToShip.value, href: '#/shipments?kind=dispatch', detail: 'Перейти к доставке', tone: 'mint' },
 ]);
+const metrics = computed(() => profile.value.metrics.map((index) => allMetrics.value[index]));
 
 function clientName(sale) {
   return db.farmById(sale.farmId)?.name || db.leadById(sale.leadId)?.name || 'Обращение без названия';
@@ -49,10 +77,10 @@ function clientName(sale) {
     <header class="workspace-head">
       <div>
         <h1>Рабочий день</h1>
-        <p class="subtitle">Задачи, продажи и операции BioTorf</p>
+        <p class="subtitle">{{ ROLES[ui.role] || 'BioTorf' }}</p>
       </div>
       <div class="actionbar workspace-actions">
-        <a class="btn" href="#/comms">Открыть входящие</a>
+        <a v-if="profile.inbox" class="btn" href="#/comms">Открыть входящие</a>
         <a v-if="canEditCollection('farms')" class="btn primary" href="#/crm?new=1">＋ Новый клиент</a>
       </div>
     </header>
@@ -65,7 +93,7 @@ function clientName(sale) {
       </a>
     </div>
 
-    <div class="workspace-grid">
+    <div class="workspace-grid" :class="{ single: !profile.sales }">
       <section class="panel work-panel">
         <header class="section-head">
           <h2>Задачи</h2>
@@ -85,7 +113,7 @@ function clientName(sale) {
         <a class="panel-link" href="#/tasks">Все задачи →</a>
       </section>
 
-      <section class="panel work-panel">
+      <section v-if="profile.sales" class="panel work-panel">
         <header class="section-head">
           <h2>Следующие продажи</h2>
           <a href="#/pipeline">Воронка</a>
@@ -102,13 +130,12 @@ function clientName(sale) {
       </section>
     </div>
 
-    <section class="panel operations">
+    <section v-if="profile.links.length" class="panel operations">
       <header class="section-head"><h2>Операции</h2></header>
       <div class="operation-links">
-        <a href="#/shipments?kind=supply"><strong>Поставка пасты</strong><small>Документы закупки и приёмки</small></a>
-        <a href="#/warehouse"><strong>Склад</strong><small>Партии, остатки и резервы</small></a>
-        <a href="#/shipments?kind=dispatch"><strong>Отгрузки</strong><small>Открыто {{ readyToShip }}</small></a>
-        <a href="#/automation"><strong>Автоматизация</strong><small>Правила и история выполнения</small></a>
+        <a v-for="index in profile.links" :key="index" :href="shortcuts[index][2]">
+          <strong>{{ shortcuts[index][0] }}</strong><small>{{ shortcuts[index][1] }}</small>
+        </a>
       </div>
     </section>
   </section>
@@ -133,7 +160,7 @@ function clientName(sale) {
 .workspace-actions .btn.primary:hover { background: #d4f2dd; color: #103e2a; }
 .workspace-head .btn:focus-visible { outline-color: #fff; }
 .workspace-head a, .work-panel a { text-decoration: none; }
-.metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+.metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 190px), 1fr)); gap: 12px; margin-bottom: 16px; }
 .metric { display: grid; min-width: 0; gap: 3px; padding: 15px 17px; border: 1px solid #e2ebe5; border-radius: 14px; color: var(--ink); text-decoration: none; }
 .metric:hover { border-color: #95b8a8; box-shadow: var(--shadow); }
 .metric { border-top-width: 3px; }
@@ -149,6 +176,7 @@ function clientName(sale) {
 .sand { background: #fffaf0; }
 .lilac { background: #f8f6fc; }
 .workspace-grid { display: grid; grid-template-columns: minmax(0, 1.13fr) minmax(0, 1fr); gap: 16px; }
+.workspace-grid.single { grid-template-columns: minmax(0, 1fr); }
 .work-panel { min-width: 0; padding: 15px 17px 12px; }
 .section-head { margin-bottom: 6px; min-height: 33px; }
 .section-head > a, .panel-link { font-size: 13px; font-weight: 650; }

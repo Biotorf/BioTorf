@@ -44,13 +44,22 @@ function locationTab(kind) { location.hash = '#/shipments?kind=' + kind; }
 const readTab = () => { tab.value = tabFromHash(); targetShipment.value = routeQuery().get('shipment'); ui.filter = 'Все'; };
 onMounted(() => window.addEventListener('hashchange', readTab));
 onBeforeUnmount(() => window.removeEventListener('hashchange', readTab));
+const display = ref('cards');
 const syncing = ref(true);
 
-onMounted(async () => {
+const syncError = ref('');
+async function refreshDocuments() {
   syncing.value = true;
-  await db.syncLogistics({ uploadPending: !trainingActive.value }).catch(() => false);
-  syncing.value = false;
-});
+  syncError.value = '';
+  try {
+    if (!await db.syncLogistics({ uploadPending: !trainingActive.value })) throw new Error();
+  } catch {
+    syncError.value = 'Не удалось обновить документы логистики.';
+  } finally {
+    syncing.value = false;
+  }
+}
+onMounted(refreshDocuments);
 
 const docs = computed(() => db.logistics.filter((d) => d.kind === tab.value));
 
@@ -209,7 +218,12 @@ function canPostDispatch(doc) {
       <button class="btn slim" :class="{ primary: tab === 'supply' }" @click="locationTab('supply')">
         Поступления сырья →
       </button>
-      <span v-if="syncing" class="mini right">синхронизация…</span>
+      <span v-if="syncing" class="mini right" role="status">Обновляем документы…</span>
+    </div>
+
+    <div v-if="syncError" class="note">
+      <span class="danger-text" role="alert">{{ syncError }}</span>
+      <button class="btn slim" type="button" @click="refreshDocuments">Повторить</button>
     </div>
 
     <div v-if="logisticsEditor" ref="logisticsForm" class="logistics-form">
@@ -229,9 +243,14 @@ function canPostDispatch(doc) {
       <select v-model="ui.filter" class="select" style="max-width:220px">
         <option v-for="s in statusOptions" :key="s">{{ s }}</option>
       </select>
+      <div class="actionbar" role="group" aria-label="Вид списка">
+        <button v-for="option in [{ id: 'cards', label: 'Карточки' }, { id: 'table', label: 'Таблица' }]" :key="option.id"
+          type="button" class="btn slim" :class="{ primary: display === option.id }"
+          :aria-pressed="display === option.id" @click="display = option.id">{{ option.label }}</button>
+      </div>
     </div>
 
-    <div v-if="filtered.length" class="logistics-grid">
+    <div v-if="display === 'cards' && filtered.length" class="logistics-grid">
       <article v-for="doc in filtered" :key="doc.id" class="panel logistics-card">
         <header>
           <h2>{{ doc.kind === 'supply' ? 'Поставка' : 'Отгрузка' }} № {{ doc.number }}</h2>
@@ -246,9 +265,8 @@ function canPostDispatch(doc) {
         </div>
       </article>
     </div>
-    <p v-else class="empty">Документов нет.</p>
-    <details class="panel logistics-extra">
-      <summary>Таблица документов</summary>
+    <p v-if="display === 'cards' && !filtered.length && !syncing && !syncError" class="empty">Документов нет.</p>
+    <div v-if="display === 'table' && (filtered.length || (!syncing && !syncError))" class="logistics-extra">
       <CrmDataTable coll="logistics" :rows="filtered" empty="Документов нет.">
         <template #actions="{ row: doc }">
           <button class="btn slim ghost" @click="openEditor(doc)">Открыть</button>
@@ -257,7 +275,7 @@ function canPostDispatch(doc) {
           <button v-if="canEdit('shipments')" class="btn slim ghost danger-text" @click="removeDoc(doc)">Удалить</button>
         </template>
       </CrmDataTable>
-    </details>
+    </div>
     <details v-if="tab === 'dispatch'" class="panel logistics-extra">
       <summary>Заказы к отгрузке</summary>
       <button v-if="canEditCollection('shipments')" class="btn slim" @click="editShipment(null)">Добавить отгрузку заказа</button>

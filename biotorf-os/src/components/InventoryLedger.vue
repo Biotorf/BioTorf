@@ -587,21 +587,21 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
       <div class="toolbar inventory-filter">
         <input v-model="query" class="input" aria-label="Поиск по складу" placeholder="Товар, партия, склад или заказ" type="search" />
       </div>
-      <div v-if="tab === 'balances'" class="table-wrap">
-        <table class="table">
+      <div v-if="tab === 'balances'" class="table-wrap balance-list">
+        <table class="table balances-table" aria-label="Остатки товаров">
           <thead><tr><th>Товар</th><th>Ед.</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Себест.<br>сом/ед.</th><th>Стоимость<br>остатка, сом</th><th>Партии</th></tr></thead>
           <tbody>
             <template v-for="group in visibleGroups" :key="group.key">
-              <tr>
-                <td><b>{{ labelSku(group.sku) }}</b></td>
-                <td>{{ group.unit }}</td>
-                <td>{{ qty(group.onHand) }}</td><td>{{ qty(group.reserved) }}</td><td><b>{{ qty(group.available) }}</b></td>
-                <td>{{ qty(group.avgCost) }}</td><td>{{ qty(group.stockValue) }}</td>
-                <td><button type="button" class="btn slim ghost" :aria-expanded="expandedGroups.has(group.key)" @click="toggleLots(group.key)">
+              <tr class="balance-main">
+                <td class="balance-name"><b>{{ labelSku(group.sku) }}</b></td>
+                <td data-label="Единица">{{ group.unit }}</td>
+                <td data-label="В наличии">{{ qty(group.onHand) }}</td><td data-label="В резерве">{{ qty(group.reserved) }}</td><td data-label="Доступно"><b>{{ qty(group.available) }}</b></td>
+                <td data-label="Себестоимость, сом/ед.">{{ qty(group.avgCost) }}</td><td data-label="Стоимость остатка, сом">{{ qty(group.stockValue) }}</td>
+                <td class="balance-actions"><button type="button" class="btn slim ghost" :aria-expanded="expandedGroups.has(group.key)" @click="toggleLots(group.key)">
                   {{ expandedGroups.has(group.key) ? 'Скрыть партии' : `Показать партии (${group.lots.length})` }}
                 </button></td>
               </tr>
-              <tr v-if="expandedGroups.has(group.key)">
+              <tr v-if="expandedGroups.has(group.key)" class="balance-lots">
                 <td colspan="8" class="lot-details">
                   <table class="table">
                     <thead><tr><th>Партия</th><th>В наличии</th><th>В резерве</th><th>Доступно</th><th>Действия</th></tr></thead>
@@ -700,5 +700,24 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
 .ledger-lines > div + div { margin-top: 4px; }
 @media (max-width: 755px) {
   .movement-line { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); }
+}
+@media (max-width: 720px) {
+  .balance-list { border: 0; background: transparent; }
+  .balances-table, .balances-table > tbody { display: block; min-width: 0; }
+  .balances-table > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .balances-table > tbody > tr { display: block; }
+  .balances-table > tbody > .balance-main {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin-top: 10px;
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 8px;
+  }
+  .balance-main > td { display: block; padding: 5px 8px; border: 0; white-space: normal; overflow-wrap: anywhere; }
+  .balance-main > td[data-label]::before { content: attr(data-label); display: block; color: var(--muted); font-size: 12px; }
+  .balance-name, .balance-actions { grid-column: 1 / -1; }
+  .balance-lots > .lot-details { display: block; overflow-x: auto; }
 }
 </style>

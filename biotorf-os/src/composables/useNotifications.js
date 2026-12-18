@@ -1,7 +1,7 @@
 import { computed, onMounted, onBeforeUnmount, ref } from 'vue';
 import { employeeMessagesApi } from '@/api/crmClient';
 import { authState } from '@/api/authClient';
-import { useDbStore } from '@/stores/db';
+import { useDbStore, isLate } from '@/stores/db';
 import { useUiStore } from '@/stores/ui';
 import { useFormatters } from '@/composables/useFormatters';
 
@@ -9,8 +9,6 @@ export function useNotifications() {
   const db = useDbStore();
   const ui = useUiStore();
   const { day, money } = useFormatters();
-
-  const isLate = (d) => d && new Date(d + 'T23:59:59') < new Date();
 
   const unread = ref([]);
   let timer;
@@ -41,7 +39,7 @@ export function useNotifications() {
       open: () => ui.openEmployeeMessages(login),
     }));
     for (const t of db.tasks) {
-      if (t.status !== 'Выполнена' && isLate(t.due))
+      if (!['Выполнена', 'Отменена', 'Отменена автоматически'].includes(t.status) && isLate(t.due))
         out.push({ sev: 'red', title: `Просрочена задача: ${t.title}`, meta: `Исполнитель ${t.owner} · срок ${day(t.due)}`, open: () => ui.openRecord('task', t.id) });
     }
     for (const f of db.farms) {
@@ -57,8 +55,16 @@ export function useNotifications() {
         out.push({ sev: 'amber', title: `Контроль пилота: ${p.title || p.id}`, meta: `Агрономия · проверка по плану ${day(p.nextCheck || p.next)}`, open: () => ui.openRecord('pilot', p.id) });
     }
     for (const inv of db.invoices) {
-      if (!inv.paid && inv.status !== 'Оплачен' && inv.status !== 'Отменён')
-        out.push({ sev: 'red', title: `Неоплаченный счёт ${inv.number}`, meta: `${money(inv.amount)} · выставлен ${day((inv.date || '').slice(0, 10))}`, open: () => ui.openRecord('invoice', inv.id) });
+      if (['Отменён', 'Отменен'].includes(inv.status)) continue;
+      const balance = db.invoiceBalance(inv);
+      if (balance <= 0) continue;
+      const overdue = isLate(inv.due);
+      out.push({
+        sev: overdue ? 'red' : 'amber',
+        title: `${overdue ? 'Просрочен счёт' : 'Ожидает оплаты счёт'} ${inv.number}`,
+        meta: `К оплате ${money(balance)} · ${inv.due ? 'срок ' + day(inv.due) : 'без срока оплаты'}`,
+        open: () => ui.openRecord('invoice', inv.id),
+      });
     }
     return out;
   });
