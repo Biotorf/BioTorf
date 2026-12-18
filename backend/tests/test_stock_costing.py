@@ -5,6 +5,7 @@ import crm
 import inventory
 import logistics
 import main
+import sales
 import stock_catalog as catalog
 import stock_cost_migration as migration
 import stock_migration as typed
@@ -112,6 +113,43 @@ class ValuationTest(unittest.TestCase):
         self.reverse("undo-ship", event["id"])
         self.assertNotIn("stockEventId", crm.get_record(self.conn, "shipments", "CRM-SHIP"))
         self.assertEqual(self.totals()["Home"], ("10", "420", "42"))
+
+    def test_confirmation_reserves_once_and_plans_only_the_shortage(self):
+        crm.upsert(self.conn, "farms", {"id": "BUYER", "name": "Покупатель"})
+        inventory.post_event(self.conn, {
+            "id": "opening", "type": "opening", "reference": "Тест",
+            "lines": [{"sku": "Home", "warehouse": catalog.FINISHED_WAREHOUSE,
+                       "unit": "шт.", "lot": "L", "qty": 10}],
+        }, actor="test", role="warehouse")
+        for suffix in ("1", "2"):
+            crm.upsert(self.conn, "quotes", {"id": "Q" + suffix, "status": "Отправлено",
+                       "items": [{"sku": "Home", "packs": 8, "pack": 1}], "total": "850.50",
+                       "paymentDue": "2027-01-18"})
+            crm.upsert(self.conn, "journeys", {"id": "J" + suffix, "farmId": "BUYER", "quoteId": "Q" + suffix})
+        with crm.write_transaction(self.conn) as tx:
+            first = sales.confirm_order(tx, "journeys", "J1", actor="sales")
+        with crm.write_transaction(self.conn) as tx:
+            second = sales.confirm_order(tx, "journeys", "J2", actor="sales")
+        with crm.write_transaction(self.conn) as tx:
+            retry = sales.confirm_order(tx, "journeys", "J2", actor="sales")
+        self.assertEqual((first["reservedNow"], second["reservedNow"]), ("8", "2"))
+        self.assertEqual(second["orderId"], retry["orderId"])
+        self.assertEqual(len(crm.list_records(self.conn, "invoices")), 2)
+        self.assertEqual(crm.get_record(self.conn, "invoices", second["invoiceId"])["due"], "2027-01-18")
+        plans = crm.list_records(self.conn, "production")
+        self.assertEqual([(plan["orderId"], plan["qty"]) for plan in plans], [(second["orderId"], 6)])
+        self.assertEqual(inventory.get_state(self.conn)["balances"][0]["reserved"], "10")
+
+    def test_manual_order_uses_the_same_confirmation_and_accepts_legacy_single_item(self):
+        crm.upsert(self.conn, "farms", {"id": "BUYER", "name": "Покупатель"})
+        crm.upsert(self.conn, "orders", {"id": "MANUAL", "farmId": "BUYER",
+                   "status": "Новый", "sku": "Home", "qty": 2, "amount": "150.50"})
+        with crm.write_transaction(self.conn) as tx:
+            result = sales.confirm_order(tx, "orders", "MANUAL", actor="sales")
+        self.assertEqual(result["remaining"]["Home"]["qty"], "2")
+        self.assertEqual(crm.get_record(self.conn, "orders", "MANUAL")["status"], "Подтверждён")
+        self.assertEqual(crm.get_record(self.conn, "invoices", result["invoiceId"])["orderId"], "MANUAL")
+        self.assertEqual(crm.list_records(self.conn, "production")[0]["qty"], 2)
 
     def test_sale_reserves_available_units_then_dispatches_once(self):
         self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])

@@ -18,7 +18,20 @@ const importColl = ref('');   // непусто — открыта модалк�
 
 const db = useDbStore();
 const ui = useUiStore();
-const { canEdit } = usePermissions();
+const { canEdit, canEditCollection } = usePermissions();
+const confirming = ref(false);
+const confirmationError = ref('');
+async function confirmOrder(row) {
+  confirming.value = true;
+  confirmationError.value = '';
+  try {
+    await db.confirmSalesOrder('orders', row.id);
+  } catch (error) {
+    confirmationError.value = error.message;
+  } finally {
+    confirming.value = false;
+  }
+}
 const statusFilter = ref('Все');
 const STATUSES = computed(() => ['Все', ...new Set(db.orders.map((o) => o.status))]);
 const rows = computed(() =>
@@ -59,11 +72,13 @@ const rows = computed(() =>
       @close="rowModal = null"
     />
 
-    <div class="note">Подтверждённый заказ создаёт план выпуска. Перед отгрузкой проверьте доступный остаток и оформите резерв на складе.</div>
+    <p v-if="confirmationError" class="note danger-text" role="alert">{{ confirmationError }}</p>
 
     <section class="panel">
       <CrmDataTable coll="orders" :rows="rows" empty="Заказов нет.">
         <template #actions="{ row: o }">
+          <button v-if="!o.journeyId && !o.stockConfirmedAt && canEditCollection('orders') && ['Черновик', 'Подтверждён', 'Подтвержден', 'Новый'].includes(o.status)"
+            type="button" class="btn slim" :disabled="confirming" @click="confirmOrder(o)">Подтвердить заказ</button>
           <a v-if="canEdit('warehouse')" class="btn slim ghost" :href="inventoryLink('reserve', 'orders', o.id, o.id)">Резерв</a>
           <button class="btn slim ghost" @click="ui.openRecord('order', o.id)">Открыть</button>
           <a class="btn slim ghost" :href="crmPhotoLink('orders', o.id)">Фото</a>

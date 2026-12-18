@@ -31,6 +31,7 @@ const error = ref('');
 const feedback = ref('');
 const available = ref(new Map());
 const checkingStock = ref(false);
+const confirmingOrder = ref(false);
 const stockReady = ref(false);
 const stockError = ref('');
 const review = ref(null);
@@ -73,7 +74,7 @@ const plans = computed(() => order.value ? db.data.production.filter((row) => ro
 const clientType = computed(() => client.value?.type || journey.value?.qualification?.clientType);
 const isAgro = computed(() => clientType.value === 'Агропроизводитель');
 const isRetail = computed(() => clientType.value === 'Частный покупатель');
-const isPaid = computed(() => invoice.value?.paid || invoice.value?.status === 'Оплачен');
+const isPaid = computed(() => invoice.value && !['Отменён', 'Отменен'].includes(invoice.value.status) && Number(invoice.value.amount) > 0 && db.invoiceBalance(invoice.value) === 0);
 const finished = computed(() => journey.value?.stage === 'Завершено');
 
 const journeys = computed(() => {
@@ -259,12 +260,17 @@ async function copyQuote() {
 }
 
 async function confirmOrder() {
-  if (checkingStock.value) return;
+  if (confirmingOrder.value) return;
   const id = journey.value.id;
-  const counts = await refreshStock();
-  if (id !== selectedId.value) return;
-  if (!counts) { error.value = stockError.value; return; }
-  run(() => db.confirmOrderFromQuote(id, counts));
+  confirmingOrder.value = true;
+  error.value = '';
+  try {
+    await db.confirmSalesOrder('journeys', id);
+  } catch (cause) {
+    if (id === selectedId.value) error.value = cause.message;
+  } finally {
+    confirmingOrder.value = false;
+  }
 }
 async function reserveStock() {
   if (reserving.value || !order.value) return;
@@ -334,10 +340,11 @@ const next = computed(() => {
   if (shipment.value && !shipment.value.stockEventId) return { phase: 4, title: 'Проведите отгрузку со склада', text: 'Проведение спишет позиции заказа со склада готовой продукции. При нехватке товара операция не выполнится.' };
   if (shipment.value) return { phase: 4, title: 'Подтвердите доставку', text: 'Когда покупатель получит товар, отметьте доставку и запланируйте следующий контакт.', button: 'Подтвердить получение', action: () => openEditor('received') };
   if (isPaid.value) return { phase: 4, title: 'Организуйте доставку', text: 'Согласуйте с клиентом дату и способ передачи заказа.', button: 'Оформить отгрузку', action: () => openEditor('shipment') };
+  if (['Отменён', 'Отменен'].includes(invoice.value?.status)) return { phase: 3, title: 'Счёт отменён', text: 'Проверьте документы заказа перед отгрузкой.' };
   if (invoice.value) return { phase: 3, title: 'Сверьте оплату', text: `${invoice.value.number || 'Счёт'} · К оплате ${money(db.invoiceBalance(invoice.value))}`, button: 'Подтвердить оплату', action: payInvoice };
   if (order.value) return { phase: 3, title: 'Проверьте счёт', text: 'У заказа нет связанного счёта. Откройте заказ, чтобы проверить документы.', button: 'Открыть заказ', action: () => ui.openRecord('order', order.value.id) };
   if (quote.value?.status === 'Черновик') return { phase: 2, title: 'Передайте предложение клиенту', text: 'После отправки в согласованном канале отметьте это в сделке.', button: 'Отметить отправку', action: () => run(() => db.markQuoteSent(journey.value.id)) };
-  if (['Отправлено', 'Принят'].includes(quote.value?.status)) return { phase: 3, title: 'Подтвердите согласие клиента', text: 'CRM проверит остатки, создаст заказ и счёт. В план производства попадёт недостающее количество.', button: 'Оформить заказ', action: confirmOrder };
+  if (['Отправлено', 'Принят'].includes(quote.value?.status)) return { phase: 3, title: 'Подтвердите согласие клиента', text: 'CRM создаст заказ и счёт, зарезервирует доступный товар и передаст дефицит в производство.', button: 'Оформить заказ', action: confirmOrder };
   if (!client.value) return { phase: 0, title: 'Выберите покупателя', text: 'Привяжите заявку к карточке клиента перед оформлением документов.', button: 'Выбрать клиента', action: () => openEditor('qualification') };
   if (deal.value || isRetail.value) return { phase: deal.value ? 2 : 1, title: 'Подготовьте предложение',
     text: isRetail.value && !deal.value ? 'Укажите товары, упаковки и цены. Сделка создастся вместе с черновиком предложения.'
@@ -437,7 +444,7 @@ function skuChanged(line) {
               <p>{{ next.text }}</p>
               <p v-if="journey.next" class="mini next-date">Следующий контакт {{ day(journey.next) }}</p>
             </div>
-            <button v-if="next.button && canWork" type="button" class="btn primary" :disabled="checkingStock" @click="next.action()">{{ next.button }}</button>
+            <button v-if="next.button && canWork" type="button" class="btn primary" :disabled="confirmingOrder" @click="next.action()">{{ confirmingOrder ? 'Подтверждаем…' : next.button }}</button>
           </section>
         </section>
 
@@ -524,6 +531,7 @@ function skuChanged(line) {
             </div>
             <div class="formgrid">
               <label class="field">Дата предложения<input v-model="form.date" class="input" type="date" /></label>
+              <label class="field">Срок оплаты<input v-model="form.paymentDue" class="input" type="date" /></label>
               <label class="field full">Условия<textarea v-model="form.terms" class="textarea" rows="2" /></label>
             </div>
           </div>

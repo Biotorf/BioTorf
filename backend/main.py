@@ -1789,6 +1789,23 @@ def automation_rule_update(rule_id: str, body: AutomationRuleUpdate, request: Re
         return crm_automation.state(conn, True)
 
 
+@app.post("/api/sales/{source}/{source_id}/confirm")
+def confirm_sales_order(source: str, source_id: str, request: Request):
+    import sales
+
+    if source not in {"journeys", "orders"}:
+        raise HTTPException(404, "Источник заказа не найден.")
+    if not auth.can_write_crm_collection(request.state.role, source):
+        raise HTTPException(403, "Недостаточно прав для подтверждения заказа.")
+    try:
+        with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+            return sales.confirm_order(tx, source, source_id, actor=request.state.user)
+    except inventory.InventoryConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.get("/api/crm/journeys/{journey_id}/process")
 def crm_journey_process(journey_id: str):
     """Собранный сквозной процесс: маршрут + все связанные объекты."""

@@ -26,6 +26,7 @@ async function req(path, { binary = false, timeout = 8000, ...options } = {}) {
 
 export const crmApi = {
   online: () => checkApi(),
+  confirmOrder: (source, id) => req(`/api/sales/${source}/${encodeURIComponent(id)}/confirm`, { method: 'POST', timeout: 15000 }),
   getState: () => req('/api/crm/state', { cache: 'no-store' }),
   getOptions: () => req('/api/crm/options?includePermissions=true'),
   hideOption: (listKey, value) => req('/api/crm/options/hide', { method: 'POST', body: JSON.stringify({ listKey, value }) }),

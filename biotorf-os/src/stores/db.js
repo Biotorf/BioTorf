@@ -452,7 +452,7 @@ export const useDbStore = defineStore('db', {
       const quote = {
         id: previous?.id || this.uid('Q'), journeyId, dealId: j.dealId, farmId: j.farmId,
         number: previous?.number || 'КП-' + String(Date.now()).slice(-6), date: q.date || new Date().toISOString().slice(0, 10),
-        items, terms: q.terms || '', total, status: 'Черновик',
+        items, terms: q.terms || '', paymentDue: q.paymentDue || null, total, status: 'Черновик',
       };
       this.data.quotes ??= [];
       if (previous) Object.assign(previous, quote);
@@ -477,65 +477,11 @@ export const useDbStore = defineStore('db', {
       this.save('Отмечена отправка КП', quote.id);
       return quote;
     },
-    confirmOrderFromQuote(journeyId, available = new Map()) {
-      const j = this.journeyById(journeyId);
-      const quote = j && this.quoteById(j.quoteId);
-      if (!quote) return null;
-      const existing = this.orderById(j.orderId) || this.data.orders.find((record) => record.quoteId === quote.id);
-      if (existing) return { order: existing, invoice: this.data.invoices.find((invoice) => invoice.orderId === existing.id) };
-      if (!['Отправлено', 'Принят'].includes(quote.status)) throw new Error('Сначала отправьте КП и отметьте отправку.');
-      if (!Array.isArray(quote.items) || !quote.items.length || !Number.isFinite(Number(quote.total)) || Number(quote.total) <= 0) {
-        throw new Error('Проверьте позиции и сумму КП перед подтверждением заказа.');
-      }
-      const order = {
-        id: this.uid('O'), number: 'З-' + quote.id.slice(-8), farmId: j.farmId, journeyId: j.id,
-        dealId: j.dealId, quoteId: quote.id, date: new Date().toISOString().slice(0, 10),
-        items: quote.items.map((item) => ({ ...item })), amount: Number(quote.total), status: 'Подтверждён',
-      };
-      const plans = this.autoProductionFromOrder(order, available);
-      this.data.orders.push(order);
-      quote.status = 'Принят';
-      const deal = this.dealById(j.dealId);
-      if (deal) deal.stage = 'Счёт выставлен';
-      const inv = {
-        id: this.uid('INV'), number: 'СЧ-' + quote.id.slice(-8), farmId: j.farmId,
-        dealId: j.dealId, orderId: order.id, journeyId: j.id, date: order.date, amount: order.amount,
-        status: 'Выставлен', paid: false,
-      };
-      this.data.invoices.unshift(inv);
-      j.orderId = order.id; j.invoiceId = inv.id; j.stage = 'Счёт выставлен';
-      this.log(j, `Заказ ${order.number} подтверждён, счёт ${inv.number} выставлен, позиций в плане: ${plans.length}`);
-      this.save('Заказ и счёт из КП', `${j.id} → ${order.id}`);
-      return { order, invoice: inv };
-    },
-    autoProductionFromOrder(order, available = new Map()) {
-      this.data.production ??= [];
-      const existing = this.data.production.filter((record) => record.orderId === order.id);
-      if (existing.length) return existing;
-      const demand = new Map();
-      for (const item of order.items || []) {
-        const sku = this.skuById(item?.sku);
-        const qty = Number(item?.packs ?? item?.qty);
-        const pack = Number(item?.pack ?? sku?.pack);
-        if (!item?.sku || !Number.isSafeInteger(qty) || qty <= 0 || !Number.isFinite(pack) || pack <= 0) {
-          throw new Error('В заказе у каждой позиции должны быть артикул, фасовка и количество упаковок.');
-        }
-        const planned = demand.get(item.sku) || { sku: item.sku, name: item.name || sku?.name || item.sku, qty: 0, pack };
-        planned.qty += qty;
-        demand.set(item.sku, planned);
-      }
-      const shortages = [...demand.values()].map((item) => ({
-        ...item, qty: Math.max(0, item.qty - Math.floor(available.get(item.sku) || 0)),
-      })).filter((item) => item.qty > 0);
-      const plans = shortages.map((item) => ({
-          id: this.uid('PLAN'), date: order.date,
-          sku: item.sku, product: item.name, qty: item.qty, unit: 'шт.',
-          plannedVolumeL: Math.round(item.qty * item.pack * 1000) / 1000,
-          status: 'План', orderId: order.id,
-          notes: 'Нехватка готовой продукции на момент подтверждения заказа. Перед запуском проверьте остатки и сырьё.',
-      }));
-      this.data.production.unshift(...plans);
-      return plans;
+    async confirmSalesOrder(source, id) {
+      await this.pushCrmState();
+      const result = await crmApi.confirmOrder(source, id);
+      if (!await this.pullCrmState()) throw new Error('Заказ подтверждён. Обновите данные CRM, чтобы увидеть результат.');
+      return result;
     },
     markInvoicePaid(invoiceId) {
       const inv = this.invoiceById(invoiceId);
@@ -565,7 +511,7 @@ export const useDbStore = defineStore('db', {
       if (existing) return existing;
       if (!order) throw new Error('Сначала оформите заказ.');
       const invoice = this.invoiceById(j.invoiceId);
-      if (!invoice || (!invoice.paid && invoice.status !== 'Оплачен')) throw new Error('Сначала подтвердите оплату счёта.');
+      if (!invoice || ['Отменён', 'Отменен'].includes(invoice.status) || !(Number(invoice.amount) > 0) || this.invoiceBalance(invoice) > 0) throw new Error('Сначала подтвердите оплату счёта.');
       const sh = {
         id: this.uid('SH'), number: 'ОТ-' + order.id.slice(-8), journeyId: j.id,
         farmId: j.farmId, orderId: j.orderId, date: new Date().toISOString().slice(0, 10),
