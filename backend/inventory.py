@@ -274,6 +274,43 @@ def _quantities_by_sku(lines):
     return quantities
 
 
+def reserve_order(tx, order_id, *, actor):
+    """Allocate available finished lots up to the outstanding order quantity."""
+    import stock_migration
+
+    order = crm.get_record(tx, "orders", order_id)
+    if not order or order.get("status") in CANCELLED | {"Черновик"}:
+        raise ValueError("Для резерва нужен подтверждённый заказ.")
+    required = validate_dispatch_items(tx, order)
+    mapped = stock_migration.lot_types(tx)
+    balances = sorted((row for row in crm.list_records(tx, BALANCES)
+                       if row["unit"] == "шт." and
+                       stock_migration.lot_type(tx, row, mapped=mapped) == stock_catalog.FINISHED),
+                      key=lambda row: (row["lot"], row["id"]))
+    remaining = {}
+    lines = []
+    for sku, qty in sorted(required.items()):
+        current = crm.get_record(tx, ORDER_STOCK, _hash([order_id, sku])) or {}
+        qty = max(Decimal(0), qty - Decimal(current.get("reserved", "0")) - Decimal(current.get("shipped", "0")))
+        for row in balances:
+            if row["sku"] != sku:
+                continue
+            take = min(qty, Decimal(row["available"]))
+            if take > 0:
+                lines.append({**row, "qty": _decimal(take)})
+                qty -= take
+            if not qty:
+                break
+        if qty:
+            product = stock_catalog.catalog_item(tx, sku)
+            remaining[sku] = {"name": product.get("name") or sku, "qty": _decimal(qty)}
+    if lines:
+        event = _normalize({"id": str(uuid4()), "type": "reserve", "lines": lines,
+                            "source": {"collection": "orders", "id": order_id}})
+        _post_event(tx, event, actor=actor)
+    return {"remaining": remaining, "reservedNow": _decimal(sum(Decimal(line["qty"]) for line in lines))}
+
+
 def dispatch_event(tx, collection, doc_id, *, actor):
     """Post exactly one complete shipment, allocating physical finished lots."""
     import stock_migration

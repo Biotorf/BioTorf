@@ -1582,6 +1582,19 @@ def delete_logistics(doc_id: str):
             raise HTTPException(404, "Документ не найден")
 
 
+@app.post("/api/inventory/reserve/orders/{order_id}")
+def reserve_order_stock(order_id: str, request: Request):
+    if not inventory.may_post(request.state.role, "reserve"):
+        raise HTTPException(403, "Недостаточно прав для резервирования товара.")
+    try:
+        with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+            return inventory.reserve_order(tx, order_id, actor=request.state.user)
+    except inventory.InventoryConflict as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+
+
 @app.post("/api/inventory/dispatch/{collection}/{doc_id}")
 def conduct_dispatch(collection: str, doc_id: str, request: Request):
     if not inventory.may_post(request.state.role, "dispatch"):

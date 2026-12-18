@@ -1,6 +1,9 @@
 <script setup>
 import ConductShipmentButton from '@/components/ConductShipmentButton.vue';
-import { isFinished } from '@/data/stockCatalog';
+import { inventoryApi } from '@/api/inventoryClient';
+import { organizationApi } from '@/api/organizationClient';
+import { escapeHtml, printHtml } from '@/utils/spreadsheet';
+import { FINISHED, balanceWarehouseType, isFinished, stockUnit } from '@/data/stockCatalog';
 import { inventoryLink } from '@/utils/inventoryLink';
 import { computed, reactive, onMounted, onUnmounted, ref, watch } from 'vue';
 import BackendBadge from '@/components/ui/BackendBadge.vue';
@@ -16,7 +19,7 @@ const { day, money } = useFormatters();
 const { canEdit, canEditCollection, canSeeFarm } = usePermissions();
 const canWork = computed(() => canEditCollection('journeys'));
 const clientOptions = computed(() => db.farms.filter(canSeeFarm).map((row) => ({ value: row.id, label: [row.name || row.id, row.region, row.phone].filter(Boolean).join(' · ') })));
-const skuOptions = computed(() => db.skus.filter(isFinished).map((row) => ({ value: row.id, label: [row.name || row.id, row.pack ? `${row.pack} л` : ''].filter(Boolean).join(' · ') })));
+const skuOptions = computed(() => db.skus.filter((sku) => isFinished(sku) && stockUnit(sku) === 'шт.' && Number(sku.pack) > 0).map((row) => ({ value: row.id, label: [row.name || row.id, row.pack ? `${row.pack} л` : ''].filter(Boolean).join(' · ') })));
 const phases = ['Клиент', 'Сделка', 'Предложение', 'Заказ и оплата', 'Доставка', 'Сопровождение'];
 
 const readSelection = () => new URLSearchParams(location.hash.split('?')[1]).get('id');
@@ -26,6 +29,37 @@ const creatingQuoteItems = reactive(new Set());
 const form = ref({});
 const error = ref('');
 const feedback = ref('');
+const available = ref(new Map());
+const checkingStock = ref(false);
+const stockReady = ref(false);
+const stockError = ref('');
+const review = ref(null);
+const note = ref('');
+const printing = ref(false);
+const reserving = ref(false);
+
+async function refreshStock() {
+  checkingStock.value = true;
+  stockReady.value = false;
+  stockError.value = '';
+  try {
+    const { balances } = await inventoryApi.list();
+    const counts = new Map();
+    for (const row of balances) {
+      if (balanceWarehouseType(row) !== FINISHED) continue;
+      counts.set(row.sku, (counts.get(row.sku) || 0) + Number(row.available));
+    }
+    available.value = counts;
+    stockReady.value = true;
+    return counts;
+  } catch {
+    stockError.value = 'Не удалось получить остатки готовой продукции.';
+    return null;
+  } finally {
+    checkingStock.value = false;
+  }
+}
+
 const journey = computed(() => selectedId.value ? db.journeyById(selectedId.value) : null);
 const lead = computed(() => journey.value ? db.leadById(journey.value.leadId) : null);
 const client = computed(() => journey.value?.farmId ? db.farmById(journey.value.farmId) : null);
@@ -36,8 +70,9 @@ const order = computed(() => journey.value?.orderId ? db.orderById(journey.value
 const invoice = computed(() => journey.value?.invoiceId ? db.invoiceById(journey.value.invoiceId) : null);
 const shipment = computed(() => journey.value?.shipmentId ? db.shipments.find((row) => row.id === journey.value.shipmentId) : null);
 const plans = computed(() => order.value ? db.data.production.filter((row) => row.orderId === order.value.id) : []);
-const isAgro = computed(() => journey.value?.qualification?.clientType === 'Агропроизводитель');
-const isRetail = computed(() => journey.value?.qualification?.clientType === 'Частный покупатель');
+const clientType = computed(() => client.value?.type || journey.value?.qualification?.clientType);
+const isAgro = computed(() => clientType.value === 'Агропроизводитель');
+const isRetail = computed(() => clientType.value === 'Частный покупатель');
 const isPaid = computed(() => invoice.value?.paid || invoice.value?.status === 'Оплачен');
 const finished = computed(() => journey.value?.stage === 'Завершено');
 
@@ -62,6 +97,8 @@ function closeEditor() {
 function pick(id) {
   closeEditor();
   feedback.value = '';
+  review.value = null;
+  note.value = '';
   selectedId.value = id;
   ui.activeWork = { kind: 'journey', id };
   const url = '#/journey?' + new URLSearchParams({ id });
@@ -98,12 +135,13 @@ function matchingClient(phone) {
 function openEditor(key) {
   error.value = '';
   editor.value = key;
+  if (key === 'quote' && !checkingStock.value) refreshStock();
   const q = journey.value?.qualification || {};
   const selectedClient = key === 'qualification' ? client.value || matchingClient(q.phone || lead.value?.phone) : null;
   const forms = {
-    lead: () => ({ name: '', contactName: '', phone: '', company: '', region: '', source: '', owner: ui.name || ui.login || '', next: '' }),
+    lead: () => ({ farmId: '', notes: '', name: '', contactName: '', phone: '', company: '', region: '', source: '', owner: ui.name || ui.login || '', next: '' }),
     qualification: () => ({
-      clientType: q.clientType || selectedClient?.type || '', farmAction: selectedClient ? 'link' : 'create',
+      clientType: q.clientType || selectedClient?.type || '', farmAction: 'link',
       farmId: selectedClient?.id || '', newFarmName: lead.value?.company || q.newFarmName || lead.value?.contactName || '',
       region: q.region || lead.value?.region || '', crop: q.crop || '', area: q.area || '', need: q.need || '',
       contactName: q.contactName || lead.value?.contactName || '', phone: q.phone || lead.value?.phone || '',
@@ -111,7 +149,7 @@ function openEditor(key) {
     }),
     deal: () => ({ volumeL: '', amount: '' }),
     pilot: () => ({ crop: q.crop || '', area: '', control: '', goal: '', date: '' }),
-    quote: () => ({ date: new Date().toISOString().slice(0, 10), terms: '', items: [{ sku: '', packs: 1, price: '' }] }),
+    quote: () => quote.value?.status === 'Черновик' ? { ...quote.value, items: quote.value.items.map((item) => ({ ...item })) } : ({ date: new Date().toISOString().slice(0, 10), terms: '', items: [{ sku: '', packs: 1, price: '' }] }),
     shipment: () => ({ planDate: '', carrier: '', vehicle: '', driver: '' }),
     received: () => ({ nextTask: isAgro.value ? 'Уточнить результат применения' : 'Уточнить, всё ли в порядке с заказом', nextDate: '' }),
     followup: () => ({ result: '', owner: journey.value?.owner || '', due: journey.value?.next || '' }),
@@ -119,14 +157,18 @@ function openEditor(key) {
   form.value = forms[key]();
 }
 
-function saveLead() {
+async function saveLead() {
   const values = form.value;
   if (!values.name.trim()) throw new Error('Укажите тему заявки.');
-  const record = { ...values, id: db.uid('L'), name: values.name.trim(), farmId: null, next: values.next || null,
+  const existing = values.farmId && db.farmById(values.farmId);
+  if (values.farmId && (!existing || !canSeeFarm(existing))) throw new Error('Выберите доступную карточку клиента.');
+  const record = { ...values, id: db.uid('L'), name: values.name.trim(), farmId: existing?.id || null,
+    ...(existing && { contactName: '', phone: '', company: '', region: '' }), next: values.next || null,
     date: new Date().toISOString().slice(0, 10), status: 'Новый лид' };
   db.data.leads.unshift(record);
   db.save('Создан лид', record.name);
   const created = db.createJourneyFromLead(record.id);
+  if (existing) await db.saveQualification(created.id, { farmAction: 'link', farmId: existing.id });
   pick(created.id);
   return created;
 }
@@ -151,7 +193,7 @@ async function saveEditor() {
   const save = {
     lead: saveLead,
     qualification: () => {
-      if (!value.clientType) throw new Error('Выберите тип клиента.');
+      if (value.farmAction === 'create' && !value.clientType) throw new Error('Выберите тип клиента.');
       if (value.farmAction === 'link' && !clientOptions.value.some(({ value: id }) => id === value.farmId)) {
         throw new Error('Выберите существующего клиента.');
       }
@@ -167,7 +209,7 @@ async function saveEditor() {
       if (isRetail.value && !deal.value) {
         const valid = value.items.every((item) => {
           const sku = item.sku && db.skuById(item.sku);
-          return sku && Number(sku.pack) > 0 && Number.isSafeInteger(Number(item.packs)) && Number(item.packs) > 0 &&
+          return isFinished(sku) && stockUnit(sku) === 'шт.' && Number(sku.pack) > 0 && Number.isSafeInteger(Number(item.packs)) && Number(item.packs) > 0 &&
             Number.isFinite(Number(item.price)) && Number(item.price) > 0;
         });
         if (!valid) throw new Error('Выберите товар с указанной фасовкой и проверьте количество и цену.');
@@ -216,6 +258,68 @@ async function copyQuote() {
   }
 }
 
+async function confirmOrder() {
+  if (checkingStock.value) return;
+  const id = journey.value.id;
+  const counts = await refreshStock();
+  if (id !== selectedId.value) return;
+  if (!counts) { error.value = stockError.value; return; }
+  run(() => db.confirmOrderFromQuote(id, counts));
+}
+async function reserveStock() {
+  if (reserving.value || !order.value) return;
+  const id = order.value.id;
+  reserving.value = true;
+  error.value = '';
+  feedback.value = '';
+  try {
+    await db.pushCrmState();
+    const result = await inventoryApi.reserveOrder(id);
+    if (order.value?.id !== id) return;
+    const shortages = Object.values(result.remaining).map(({ name, qty }) => name + ' — ' + qty + ' шт.');
+    feedback.value = `Добавлено в резерв: ${result.reservedNow} шт. ${shortages.length
+      ? 'Не хватает: ' + shortages.join(', ')
+      : 'Потребность заказа закрыта резервом или отгрузкой.'}`;
+  } catch (cause) {
+    if (order.value?.id === id) error.value = cause.message;
+  } finally {
+    reserving.value = false;
+  }
+}
+function addNote() {
+  if (!note.value.trim() || !journey.value) return;
+  db.log(journey.value, `Заметка · ${ui.name || ui.login || 'CRM'}: ${note.value.trim()}`);
+  db.save('Добавлена заметка к заявке', journey.value.id);
+  note.value = '';
+}
+async function printQuote() {
+  const offer = quote.value;
+  const buyer = client.value;
+  if (!offer || printing.value) return;
+  const popup = window.open('', '_blank', 'width=900,height=700');
+  if (!popup) { error.value = 'Разрешите всплывающие окна для печати КП.'; return; }
+  printing.value = true;
+  error.value = '';
+  const e = (value) => escapeHtml(value ?? '');
+  const party = (record) => [record?.legalName || record?.name, record?.taxId && 'ИНН ' + record.taxId,
+    record?.legalAddress || record?.address, record?.phone, record?.email].filter(Boolean).map(e).join('<br>');
+  try {
+    const seller = await organizationApi.get();
+    const title = `Коммерческое предложение № ${offer.number}`;
+    const rows = (offer.items || []).map((item, index) => `<tr><td>${index + 1}</td><td>${e(item.name)}</td>
+      <td>${e(item.pack)} л</td><td>${e(item.packs)}</td><td>${e(money(item.price))}</td><td>${e(money(item.sum))}</td></tr>`).join('');
+    printHtml(title, `<h1>${e(title)}</h1><p>${e(day(offer.date))}</p>
+      <div class="grid"><div><b>Поставщик</b>${party(seller) || 'BioTorf'}</div><div><b>Клиент</b>${party(buyer)}</div></div>
+      <table><thead><tr><th>№</th><th>Товар</th><th>Фасовка</th><th>Кол-во, шт.</th><th>Цена</th><th>Сумма</th></tr></thead>
+      <tbody>${rows}</tbody><tfoot><tr><td colspan="5">Итого</td><td>${e(money(offer.total))}</td></tr></tfoot></table>
+      ${offer.terms ? '<h2>Условия</h2><p>' + e(offer.terms).replaceAll('\n', '<br>') + '</p>' : ''}`, popup);
+  } catch {
+    popup.close();
+    error.value = 'Не удалось подготовить КП. Проверьте доступ к настройкам организации.';
+  } finally {
+    printing.value = false;
+  }
+}
 function payInvoice() {
   const balance = db.invoiceBalance(invoice.value);
   const question = balance > 0
@@ -227,12 +331,14 @@ function payInvoice() {
 const next = computed(() => {
   if (finished.value) return { phase: 5, title: 'Сделка завершена', text: 'Документы и история доступны в карточке.' };
   if (shipment.value?.received) return { phase: 5, title: 'Сопроводите клиента', text: 'Запланируйте следующий контакт после доставки.', button: 'Запланировать контакт', action: () => openEditor('followup') };
+  if (shipment.value && !shipment.value.stockEventId) return { phase: 4, title: 'Проведите отгрузку со склада', text: 'Проведение спишет позиции заказа со склада готовой продукции. При нехватке товара операция не выполнится.' };
   if (shipment.value) return { phase: 4, title: 'Подтвердите доставку', text: 'Когда покупатель получит товар, отметьте доставку и запланируйте следующий контакт.', button: 'Подтвердить получение', action: () => openEditor('received') };
   if (isPaid.value) return { phase: 4, title: 'Организуйте доставку', text: 'Согласуйте с клиентом дату и способ передачи заказа.', button: 'Оформить отгрузку', action: () => openEditor('shipment') };
   if (invoice.value) return { phase: 3, title: 'Сверьте оплату', text: `${invoice.value.number || 'Счёт'} · К оплате ${money(db.invoiceBalance(invoice.value))}`, button: 'Подтвердить оплату', action: payInvoice };
   if (order.value) return { phase: 3, title: 'Проверьте счёт', text: 'У заказа нет связанного счёта. Откройте заказ, чтобы проверить документы.', button: 'Открыть заказ', action: () => ui.openRecord('order', order.value.id) };
   if (quote.value?.status === 'Черновик') return { phase: 2, title: 'Передайте предложение клиенту', text: 'После отправки в согласованном канале отметьте это в сделке.', button: 'Отметить отправку', action: () => run(() => db.markQuoteSent(journey.value.id)) };
-  if (['Отправлено', 'Принят'].includes(quote.value?.status)) return { phase: 3, title: 'Подтвердите согласие клиента', text: 'После подтверждения появятся заказ, счёт и потребность производства по каждому артикулу.', button: 'Оформить заказ', action: () => run(() => db.confirmOrderFromQuote(journey.value.id)) };
+  if (['Отправлено', 'Принят'].includes(quote.value?.status)) return { phase: 3, title: 'Подтвердите согласие клиента', text: 'CRM проверит остатки, создаст заказ и счёт. В план производства попадёт недостающее количество.', button: 'Оформить заказ', action: confirmOrder };
+  if (!client.value) return { phase: 0, title: 'Выберите покупателя', text: 'Привяжите заявку к карточке клиента перед оформлением документов.', button: 'Выбрать клиента', action: () => openEditor('qualification') };
   if (deal.value || isRetail.value) return { phase: deal.value ? 2 : 1, title: 'Подготовьте предложение',
     text: isRetail.value && !deal.value ? 'Укажите товары, упаковки и цены. Сделка создастся вместе с черновиком предложения.'
       : 'Укажите товары, упаковки и цены. Предложение сохранится черновиком.', button: 'Подготовить КП', action: () => openEditor('quote') };
@@ -248,6 +354,9 @@ const documents = computed(() => [
   ['invoice', 'Счёт', invoice.value, invoice.value?.number],
   ['shipment', 'Отгрузка', shipment.value, shipment.value?.number],
 ].filter(([, , record]) => record));
+const reviewKinds = [['lead'], ['deal', 'pilot'], ['quote'], ['order', 'invoice'], ['shipment'], []];
+const reviewDocuments = computed(() => documents.value.filter(([kind]) => reviewKinds[review.value]?.includes(kind)));
+const formClient = computed(() => form.value.farmId && db.farmById(form.value.farmId));
 const quoteTotal = computed(() => editor.value === 'quote'
   ? form.value.items.reduce((sum, line) => sum + Number(line.packs || 0) * Number(line.price || 0), 0) : 0);
 const formTitles = { lead: 'Новая заявка', qualification: 'Данные клиента', deal: 'Новая сделка', pilot: 'Новый пилот',
@@ -255,7 +364,7 @@ const formTitles = { lead: 'Новая заявка', qualification: 'Данны
 
 function skuChanged(line) {
   const sku = line.sku ? db.skuById(line.sku) : null;
-  if (sku?.price > 0) line.price = sku.price;
+  line.price = sku?.price > 0 ? sku.price : '';
 }
 </script>
 
@@ -298,22 +407,37 @@ function skuChanged(line) {
                 <template v-if="journey.owner"> · {{ journey.owner }}</template>
               </p>
             </div>
-            <span v-if="journey.qualification?.clientType" class="pill">{{ journey.qualification.clientType }}</span>
+            <span v-if="clientType" class="pill">{{ clientType }}</span>
           </div>
 
           <ol class="sale-steps" aria-label="Этапы продажи">
             <li v-for="(phase, index) in phases" :key="phase" :aria-current="index === next.phase && !finished ? 'step' : undefined" :class="{ done: finished || index < next.phase }">
-              <span class="step-mark" aria-hidden="true">{{ finished || index < next.phase ? '✓' : index + 1 }}</span>{{ phase }}
+              <button type="button" class="link-button step-button" :disabled="!finished && index > next.phase"
+                :aria-pressed="review === index" @click="review = review === index ? null : index">
+                <span class="step-mark" aria-hidden="true">{{ finished || index < next.phase ? '✓' : index + 1 }}</span>{{ phase }}
+              </button>
             </li>
           </ol>
 
+          <section v-if="review !== null && !editor" class="next-panel">
+            <div>
+              <h3>{{ phases[review] }}</h3>
+              <button v-if="review === 0 && client" type="button" class="link-button" @click="ui.openClient(client.id)">{{ client.name }}</button>
+              <p v-if="review === 0 && lead?.notes">{{ lead.notes }}</p>
+              <p v-if="review === 5 && journey.next">Следующий контакт {{ day(journey.next) }}</p>
+              <p v-for="[kind, label, record, name] in reviewDocuments" :key="record.id">
+                <button type="button" class="link-button" @click="ui.openRecord(kind, record.id)">{{ label }} · {{ name || record.status }}</button>
+              </p>
+            </div>
+            <button type="button" class="btn slim" @click="review = null">Закрыть</button>
+          </section>
           <section v-if="!editor" class="next-panel" data-tour="sale-next" aria-label="Следующий шаг">
             <div>
               <h3>{{ next.title }}</h3>
               <p>{{ next.text }}</p>
               <p v-if="journey.next" class="mini next-date">Следующий контакт {{ day(journey.next) }}</p>
             </div>
-            <button v-if="next.button && canWork" type="button" class="btn primary" @click="next.action()">{{ next.button }}</button>
+            <button v-if="next.button && canWork" type="button" class="btn primary" :disabled="checkingStock" @click="next.action()">{{ next.button }}</button>
           </section>
         </section>
 
@@ -323,13 +447,18 @@ function skuChanged(line) {
           <h2>{{ formTitles[editor] }}</h2>
           <div v-if="editor === 'lead'" class="formgrid">
             <label class="field full">Тема заявки<input v-model.trim="form.name" class="input" required placeholder="Например, магазин запрашивает прайс BioTorf Home" /></label>
-            <label class="field">Контакт<input v-model="form.contactName" class="input" autocomplete="name" /></label>
-            <label class="field">Телефон<input v-model="form.phone" class="input" type="tel" /></label>
+            <CrmSelectField v-model="form.farmId" class="full" label="Клиент из CRM" :options="clientOptions" searchable placeholder="Найти по названию или телефону" />
+            <p v-if="formClient" class="full mini">{{ [formClient.legalName, formClient.phone, formClient.email].filter(Boolean).join(' · ') }}
+              <a :href="'#/crm?client=' + encodeURIComponent(formClient.id)" target="_blank" rel="noopener">Открыть карточку клиента</a>
+            </p>
+            <label v-if="!formClient" class="field">Контакт<input v-model="form.contactName" class="input" autocomplete="name" /></label>
+            <label v-if="!formClient" class="field">Телефон<input v-model="form.phone" class="input" type="tel" /></label>
+            <label class="field full">Заметка по заявке<textarea v-model.trim="form.notes" class="textarea" rows="3" /></label>
             <details class="full form-details">
               <summary>Дополнительные данные</summary>
               <div class="formgrid">
-                <label class="field">Компания<input v-model="form.company" class="input" /></label>
-                <CrmSelectField v-model="form.region" label="Регион" :options="db.optionsFor('regions', 'leads', 'region')" list-key="regions" />
+                <label v-if="!formClient" class="field">Компания<input v-model="form.company" class="input" /></label>
+                <CrmSelectField v-if="!formClient" v-model="form.region" label="Регион" :options="db.optionsFor('regions', 'leads', 'region')" list-key="regions" />
                 <CrmSelectField v-model="form.source" label="Источник" :options="db.optionsFor('sources', 'leads', 'source')" list-key="sources" />
                 <CrmSelectField v-model="form.owner" label="Ответственный" :options="db.optionsFor('owners', 'leads', 'owner')" list-key="owners" />
                 <label class="field">Дата следующего контакта<input v-model="form.next" class="input" type="date" /></label>
@@ -337,21 +466,26 @@ function skuChanged(line) {
             </details>
           </div>
           <div v-else-if="editor === 'qualification'" class="formgrid">
-            <CrmSelectField v-model="form.clientType" label="Тип клиента" :options="db.optionsFor('types', 'farms', 'type')" list-key="types" required />
-            <label class="field">Карточка клиента<select v-model="form.farmAction" class="select" aria-label="Карточка клиента">
-              <option value="create">Создать карточку</option><option value="link">Выбрать существующую</option><option value="none">Уточнить позже</option>
+            <label v-if="!client || !deal" class="field">Карточка клиента<select v-model="form.farmAction" class="select">
+              <option value="link">Выбрать существующую</option><option value="create">Создать нового клиента</option>
             </select></label>
-            <CrmSelectField v-if="form.farmAction === 'link'" v-model="form.farmId" class="full" label="Существующий клиент"
+            <CrmSelectField v-if="form.farmAction === 'link' && (!client || !deal)" v-model="form.farmId" class="full" label="Существующий клиент"
               :options="clientOptions" placeholder="Выберите клиента" searchable required />
+            <div v-if="form.farmAction === 'link' && formClient" class="full">
+              <strong>{{ formClient.legalName || formClient.name }}</strong>
+              <p class="mini">{{ [formClient.type, formClient.phone, formClient.email].filter(Boolean).join(' · ') }}</p>
+              <a :href="'#/crm?client=' + encodeURIComponent(formClient.id)" target="_blank" rel="noopener">Открыть карточку в новой вкладке</a>
+            </div>
+            <CrmSelectField v-if="form.farmAction === 'create'" v-model="form.clientType" label="Тип клиента" :options="db.optionsFor('types', 'farms', 'type')" list-key="types" required />
             <label v-if="form.farmAction === 'create'" class="field full">Имя или название<input v-model="form.newFarmName" class="input" :placeholder="lead?.name || ''" /></label>
-            <label class="field">Контактное лицо<input v-model="form.contactName" class="input" /></label>
-            <label class="field">Телефон<input v-model="form.phone" class="input" type="tel" /></label>
+            <label v-if="form.farmAction === 'create'" class="field">Контактное лицо<input v-model="form.contactName" class="input" /></label>
+            <label v-if="form.farmAction === 'create'" class="field">Телефон<input v-model="form.phone" class="input" type="tel" /></label>
             <template v-if="isAgroType(form.clientType)">
               <CrmSelectField v-model="form.crop" label="Культура" :options="db.optionsFor('crops', 'pilots', 'crop')" list-key="crops" />
               <label class="field">Площадь, га<input v-model="form.area" class="input" type="number" min="0" step="any" /></label>
               <label class="field full">Потребность<input v-model="form.need" class="input" /></label>
             </template>
-            <details class="full form-details">
+            <details v-if="form.farmAction === 'create'" class="full form-details">
               <summary>Дополнительные данные</summary>
               <div class="formgrid">
                 <CrmSelectField v-model="form.region" label="Регион" :options="db.optionsFor('regions', 'farms', 'region')" list-key="regions" />
@@ -374,9 +508,12 @@ function skuChanged(line) {
             <label class="field full">Цель пилота<input v-model="form.goal" class="input" /></label>
           </div>
           <div v-else-if="editor === 'quote'" class="quote-form">
+            <p v-if="checkingStock" role="status">Проверяем остатки готовой продукции…</p>
+            <p v-if="stockError" role="alert">{{ stockError }} <button type="button" class="btn slim" @click="refreshStock">Повторить</button></p>
             <div v-for="(line, index) in form.items" :key="index" class="quote-line">
               <CrmSelectField v-model="line.sku" label="Товар" :options="skuOptions" placeholder="Выберите товар" searchable required :create-collection="canEditCollection('skus') ? 'skus' : ''"
                 :create-initial="{ type: 'FINISHED' }" @busy-change="$event ? creatingQuoteItems.add(line) : creatingQuoteItems.delete(line)" @change="skuChanged(line)" />
+              <p v-if="line.sku && stockReady" class="mini quote-stock">Доступно на складе: {{ available.get(line.sku) || 0 }} шт.</p>
               <label class="field">Упаковки<input v-model="line.packs" class="input" type="number" min="1" required /></label>
               <label class="field">Цена упаковки, сом<input v-model="line.price" class="input" type="number" min="0.01" step="0.01" required /></label>
               <button v-if="form.items.length > 1" type="button" class="btn slim ghost" :aria-label="`Убрать позицию ${index + 1}`" @click="form.items.splice(index, 1)">Убрать</button>
@@ -414,11 +551,15 @@ function skuChanged(line) {
 
         <section v-if="journey && !editor" class="panel supporting">
           <div v-if="canWork || quote" class="actionbar supporting-actions">
-            <a v-if="order && canEdit('warehouse')" class="btn slim ghost" :href="inventoryLink('reserve', 'orders', order.id, order.id)">Резерв на складе</a>
+            <button v-if="order && !shipment?.stockEventId && canEdit('warehouse')" type="button" class="btn slim"
+              :disabled="reserving" @click="reserveStock">{{ reserving ? 'Резервирование…' : 'Зарезервировать доступное' }}</button>
+            <a v-if="order && canEdit('warehouse')" class="btn slim ghost" :href="inventoryLink('reserve', 'orders', order.id, order.id)">Резерв по партиям</a>
             <ConductShipmentButton v-if="shipment && canEdit('warehouse')" collection="shipments" :document-id="shipment.id" :already-posted="Boolean(shipment.stockEventId)" />
             <a v-if="shipment && canEdit('shipments')" class="btn slim ghost" :href="'#/shipments?shipment=' + encodeURIComponent(shipment.id)">Документ и акт</a>
-            <button v-if="quote && !order" type="button" class="btn slim ghost" @click="copyQuote">Скопировать КП</button>
-            <button v-if="canWork" type="button" class="btn slim ghost" @click="openEditor('qualification')">Данные клиента</button>
+            <button v-if="quote" type="button" class="btn slim ghost" :disabled="printing" @click="printQuote">Печать КП / PDF</button>
+            <button v-if="quote?.status === 'Черновик' && canWork" type="button" class="btn slim ghost" @click="openEditor('quote')">Изменить КП</button>
+            <button v-if="quote" type="button" class="btn slim ghost" @click="copyQuote">Скопировать КП</button>
+            <button v-if="canWork" type="button" class="btn slim ghost" @click="client ? ui.openClient(client.id) : openEditor('qualification')">Карточка клиента</button>
             <button v-if="canWork && isAgro && deal && !pilot && !finished" type="button" class="btn slim ghost" @click="openEditor('pilot')">Добавить пилот</button>
             <button v-if="canWork && next.phase !== 5 && !finished" type="button" class="btn slim ghost" @click="openEditor('followup')">Поставить задачу</button>
             <button v-if="canWork && shipment?.received && !finished" type="button" class="btn slim ghost" @click="completeSale">Завершить сделку</button>
@@ -432,6 +573,11 @@ function skuChanged(line) {
               <li v-for="plan in plans" :key="plan.id"><a :href="'#/registry?table=production&id=' + encodeURIComponent(plan.id)">План производства · {{ plan.product }}</a></li>
             </ul>
           </details>
+          <p v-if="lead?.notes" class="sale-note"><strong>Заметка при создании</strong><br>{{ lead.notes }}</p>
+          <form v-if="canWork" class="support-item" @submit.prevent="addNote">
+            <label class="field">Новая заметка<textarea v-model.trim="note" class="textarea" rows="2" required /></label>
+            <button type="submit" class="btn slim" :disabled="!note">Добавить в историю</button>
+          </form>
           <details v-if="journey.history?.length" class="support-item">
             <summary>История</summary>
             <ul>
@@ -466,6 +612,10 @@ function skuChanged(line) {
 .rail-empty { margin: 12px 0 0; }
 .sale-steps { list-style: none; margin: 18px 0; padding: 0; display: grid; grid-template-columns: repeat(6, 1fr); gap: 4px; }
 .sale-steps li { display: grid; justify-items: center; align-content: start; gap: 4px; text-align: center; font-size: 11px; color: #64796d; }
+.step-button { display: grid; justify-items: center; gap: 4px; white-space: normal; }
+.step-button[aria-pressed=true] { text-decoration: underline; }
+.quote-stock { grid-row: 2; grid-column: 1 / -1; margin: 0; }
+.sale-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .step-mark { display: grid; place-items: center; height: 25px; width: 25px; border-radius: 50%; background: #edf3ef; font-weight: 700; }
 .sale-steps .done .step-mark { background: #e0f1e6; color: #1f744a; }
 .sale-steps [aria-current] { color: #1f744a; font-weight: 700; }

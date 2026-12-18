@@ -290,6 +290,10 @@ def _write_crm_record(tx, coll, document, rid, current, *, actor, allow_new_auto
         document.pop("stockEventId", None)
         if previous.get("stockEventId"):
             document["stockEventId"] = previous["stockEventId"]
+        received = document.get("received") or document.get("status") == "Получено клиентом"
+        previously_received = previous.get("received") or previous.get("status") == "Получено клиентом"
+        if document.get("journeyId") and received and not previously_received and not inventory.active_dispatch(tx, "shipments", rid):
+            raise ValueError("Сначала проведите отгрузку со склада.")
         if any(document.get(key) != previous.get(key) for key in ("items", "farmId", "orderId", "date")):
             if inventory.active_dispatch(tx, "shipments", rid):
                 raise ValueError("Для изменения проведённой отгрузки сначала сделайте сторно.")

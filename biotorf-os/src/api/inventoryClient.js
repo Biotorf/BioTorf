@@ -1,6 +1,6 @@
 import { COMMS_API_URL } from './commsClient';
 
-async function request(options = {}, path = '') {
+async function request(options = {}, path = '', expectLedger = true) {
   const { authHeaders, authToken, rejectSession } = await import('./authClient');
   const token = authToken();
   const response = await fetch(COMMS_API_URL + '/api/inventory' + path, {
@@ -11,7 +11,7 @@ async function request(options = {}, path = '') {
   rejectSession(response.status, token);
   const data = await response.json().catch(() => null);
   if (response.status === 404 || response.status === 405 ||
-      (response.ok && (!Array.isArray(data?.balances) || !Array.isArray(data?.events)))) {
+      (expectLedger && response.ok && (!Array.isArray(data?.balances) || !Array.isArray(data?.events)))) {
     throw Object.assign(new Error('Сервер не предоставил складской журнал.'), { inventoryUnavailable: true });
   }
   if (!response.ok) {
@@ -27,6 +27,7 @@ async function request(options = {}, path = '') {
 
 export const inventoryApi = {
   list: () => request(),
+  reserveOrder: (id) => request({ method: 'POST' }, '/reserve/orders/' + encodeURIComponent(id), false),
   initializeValuation: (body) => request({ method: 'POST', body: JSON.stringify(body) }, '/valuation'),
   post: (event) => request({ method: 'POST', body: JSON.stringify(event) }),
 };

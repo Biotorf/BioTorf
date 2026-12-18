@@ -3,6 +3,7 @@ import { markRaw } from 'vue';
 import { acceptCrmState, captureChanges, crmPayload, hasCrmChanges, loadCrmSync, persistPending, serializeCrm, snapshot } from '@/data/crmSync';
 import { commsApi, apiEnabled, checkApi } from '@/api/commsClient';
 import { logisticsApi } from '@/api/logisticsClient';
+import { isFinished, stockUnit } from '@/data/stockCatalog';
 import { crmApi } from '@/api/crmClient';
 import {
   DICTIONARY_FIELDS, DEFAULT_LISTS, KYRGYZSTAN_REGIONS, OLD_REGION_PRESETS,
@@ -344,6 +345,9 @@ export const useDbStore = defineStore('db', {
     async saveQualification(journeyId, q) {
       const j = this.journeyById(journeyId);
       if (!j) return null;
+      if (j.farmId && (j.dealId || j.quoteId || j.orderId) && q.farmId !== j.farmId) {
+        throw new Error('В сделке уже есть документы. Измените данные в карточке привязанного клиента.');
+      }
       if (q.farmAction === 'link' && !this.farmById(q.farmId)) throw new Error('Выберите существующего контрагента.');
       if (q.farmAction === 'create' && !q.newFarmName?.trim()) throw new Error('Укажите название нового контрагента.');
       // привязка/создание хозяйства (без дублей — сверять название и контакты)
@@ -360,8 +364,10 @@ export const useDbStore = defineStore('db', {
         j.farmId = records[0].id;
         this.log(j, `Создано хозяйство ${f.name} (${j.farmId})`);
       }
-      j.qualification = { ...q };
-      if (q.contactName?.trim() && j.farmId) {
+      j.qualification = q.farmAction === 'link'
+        ? { farmAction: 'link', farmId: j.farmId, clientType: this.farmById(j.farmId)?.type || '', crop: q.crop, area: q.area, need: q.need, note: q.note }
+        : { ...q };
+      if (q.farmAction === 'create' && q.contactName?.trim() && j.farmId) {
         const name = q.contactName.trim();
         const phone = (q.phone || '').replace(/\D/g, '');
         const contact = this.data.contacts.find((entry) => entry.farmId === j.farmId &&
@@ -434,20 +440,23 @@ export const useDbStore = defineStore('db', {
         const packs = Number(it.packs);
         const price = Number(it.price);
         const pack = Number(sku?.pack);
-        if (!sku || !Number.isSafeInteger(packs) || packs < 1 || !Number.isFinite(price) || price <= 0 || !Number.isFinite(pack) || pack <= 0) {
+        if (!isFinished(sku) || stockUnit(sku) !== 'шт.' || !Number.isSafeInteger(packs) || packs < 1 || !Number.isFinite(price) || price <= 0 || !Number.isFinite(pack) || pack <= 0) {
           throw new Error('Для каждой позиции выберите товар с фасовкой, укажите целое количество упаковок и цену больше нуля.');
         }
         return { sku: sku.id, name: sku.name, pack, packs, unit: 'шт.', liters: packs * pack, price, sum: Math.round(packs * price * 100) / 100 };
       });
       if (!items.length) throw new Error('Добавьте хотя бы одну позицию в КП.');
       const total = Math.round(items.reduce((sum, item) => sum + item.sum, 0) * 100) / 100;
+      const previous = this.quoteById(j.quoteId);
+      if (previous && previous.status !== 'Черновик') throw new Error('Редактировать можно только черновик КП.');
       const quote = {
-        id: this.uid('Q'), journeyId, dealId: j.dealId, farmId: j.farmId,
-        number: 'КП-' + String(Date.now()).slice(-6), date: q.date || new Date().toISOString().slice(0, 10),
+        id: previous?.id || this.uid('Q'), journeyId, dealId: j.dealId, farmId: j.farmId,
+        number: previous?.number || 'КП-' + String(Date.now()).slice(-6), date: q.date || new Date().toISOString().slice(0, 10),
         items, terms: q.terms || '', total, status: 'Черновик',
       };
       this.data.quotes ??= [];
-      this.data.quotes.unshift(quote);
+      if (previous) Object.assign(previous, quote);
+      else this.data.quotes.unshift(quote);
       j.quoteId = quote.id;
       j.stage = 'Пилот или КП';
       const deal = j.dealId ? this.dealById(j.dealId) : null;
@@ -468,7 +477,7 @@ export const useDbStore = defineStore('db', {
       this.save('Отмечена отправка КП', quote.id);
       return quote;
     },
-    confirmOrderFromQuote(journeyId) {
+    confirmOrderFromQuote(journeyId, available = new Map()) {
       const j = this.journeyById(journeyId);
       const quote = j && this.quoteById(j.quoteId);
       if (!quote) return null;
@@ -483,7 +492,7 @@ export const useDbStore = defineStore('db', {
         dealId: j.dealId, quoteId: quote.id, date: new Date().toISOString().slice(0, 10),
         items: quote.items.map((item) => ({ ...item })), amount: Number(quote.total), status: 'Подтверждён',
       };
-      const plans = this.autoProductionFromOrder(order);
+      const plans = this.autoProductionFromOrder(order, available);
       this.data.orders.push(order);
       quote.status = 'Принят';
       const deal = this.dealById(j.dealId);
@@ -499,7 +508,7 @@ export const useDbStore = defineStore('db', {
       this.save('Заказ и счёт из КП', `${j.id} → ${order.id}`);
       return { order, invoice: inv };
     },
-    autoProductionFromOrder(order) {
+    autoProductionFromOrder(order, available = new Map()) {
       this.data.production ??= [];
       const existing = this.data.production.filter((record) => record.orderId === order.id);
       if (existing.length) return existing;
@@ -511,17 +520,19 @@ export const useDbStore = defineStore('db', {
         if (!item?.sku || !Number.isSafeInteger(qty) || qty <= 0 || !Number.isFinite(pack) || pack <= 0) {
           throw new Error('В заказе у каждой позиции должны быть артикул, фасовка и количество упаковок.');
         }
-        const planned = demand.get(item.sku) || { sku: item.sku, name: item.name || sku?.name || item.sku, qty: 0, volume: 0 };
+        const planned = demand.get(item.sku) || { sku: item.sku, name: item.name || sku?.name || item.sku, qty: 0, pack };
         planned.qty += qty;
-        planned.volume += qty * pack;
         demand.set(item.sku, planned);
       }
-      const plans = [...demand.values()].map((item) => ({
+      const shortages = [...demand.values()].map((item) => ({
+        ...item, qty: Math.max(0, item.qty - Math.floor(available.get(item.sku) || 0)),
+      })).filter((item) => item.qty > 0);
+      const plans = shortages.map((item) => ({
           id: this.uid('PLAN'), date: order.date,
           sku: item.sku, product: item.name, qty: item.qty, unit: 'шт.',
-          plannedVolumeL: Math.round(item.volume * 1000) / 1000,
+          plannedVolumeL: Math.round(item.qty * item.pack * 1000) / 1000,
           status: 'План', orderId: order.id,
-          notes: 'Потребность заказа. Перед запуском проверьте остаток готового товара и наличие сырья.',
+          notes: 'Нехватка готовой продукции на момент подтверждения заказа. Перед запуском проверьте остатки и сырьё.',
       }));
       this.data.production.unshift(...plans);
       return plans;
@@ -574,6 +585,7 @@ export const useDbStore = defineStore('db', {
     confirmShipmentReceived(shipmentId, { nextTask, nextDate } = {}) {
       const sh = (this.data.shipments || []).find((x) => x.id === shipmentId);
       if (!sh || sh.received) return sh;
+      if (sh.journeyId && !sh.stockEventId) throw new Error('Сначала проведите отгрузку со склада.');
       sh.received = true; sh.status = 'Получено клиентом';
       sh.receivedAt = new Date().toISOString().slice(0, 10);
       const j = sh.journeyId ? this.journeyById(sh.journeyId) : null;

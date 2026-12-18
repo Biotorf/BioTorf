@@ -113,6 +113,39 @@ class ValuationTest(unittest.TestCase):
         self.assertNotIn("stockEventId", crm.get_record(self.conn, "shipments", "CRM-SHIP"))
         self.assertEqual(self.totals()["Home"], ("10", "420", "42"))
 
+    def test_sale_reserves_available_units_then_dispatches_once(self):
+        self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
+        self.assertTrue(migration.migrate(self.conn, {}, apply=True)["ready"])
+        lot = {"sku": "Home", "warehouse": catalog.FINISHED_WAREHOUSE, "unit": "шт.",
+               "lot": "A", "qty": 3, "unitCost": 42}
+        inventory.post_event(self.conn, {"id": "initial", "type": "opening", "reference": "Тест",
+                                         "lines": [lot]}, actor="test", role="warehouse")
+        items = [{"sku": "Home", "packs": 4}]
+        crm.upsert(self.conn, "orders", {"id": "ORDER", "items": items})
+        shipment = {"id": "SHIP", "date": "2026-11-29", "farmId": "BUYER",
+                    "journeyId": "SALE", "orderId": "ORDER", "items": items}
+        crm.upsert(self.conn, "shipments", shipment)
+        with self.assertRaisesRegex(ValueError, "Сначала проведите"):
+            crm.upsert(self.conn, "shipments", {**shipment, "received": True})
+        with crm.write_transaction(self.conn) as tx:
+            first = inventory.reserve_order(tx, "ORDER", actor="test")
+            duplicate = inventory.reserve_order(tx, "ORDER", actor="test")
+        self.assertEqual(first["reservedNow"], "3")
+        self.assertEqual(first["remaining"]["Home"]["qty"], "1")
+        self.assertEqual(duplicate["reservedNow"], "0")
+        with self.assertRaisesRegex(inventory.InventoryConflict, "не хватает"):
+            with crm.write_transaction(self.conn) as tx:
+                inventory.dispatch_event(tx, "shipments", "SHIP", actor="test")
+        self.assertEqual(self.totals()["Home"], ("3", "126", "42"))
+        inventory.post_event(self.conn, {"id": "additional", "type": "opening", "reference": "Тест",
+                                         "lines": [{**lot, "lot": "B", "qty": 2}]}, actor="test", role="warehouse")
+        with crm.write_transaction(self.conn) as tx:
+            self.assertEqual(inventory.reserve_order(tx, "ORDER", actor="test")["remaining"], {})
+            event = inventory.dispatch_event(tx, "shipments", "SHIP", actor="test")
+            self.assertEqual(inventory.dispatch_event(tx, "shipments", "SHIP", actor="test")["id"], event["id"])
+        crm.upsert(self.conn, "shipments", {**shipment, "received": True})
+        self.assertEqual(self.totals()["Home"], ("1", "42", "42"))
+
     def test_opening_values_require_confirmed_prices_and_are_idempotent(self):
         self.receipt("P-1", [self.paste("A", 100, 5)])
         self.assertTrue(typed.migrate(self.conn, {}, apply=True)["ready"])
