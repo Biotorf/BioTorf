@@ -2,7 +2,7 @@
 
 import hashlib
 from datetime import date
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from uuid import uuid4
 
 import crm
@@ -82,6 +82,34 @@ def _has_payable_amount(invoice: dict) -> bool:
         return False
 
 
+def invoice_paid(tx, invoice):
+    if not invoice or not _has_payable_amount(invoice):
+        return False
+    closed = _closed_action(invoice)
+    if closed:
+        return closed[0] == "completed"
+    amount = Decimal(str(invoice["amount"]).strip().replace(",", "."))
+    total = Decimal(0)
+    for payment in crm.list_records(tx, "payments"):
+        if payment.get("invoiceId") != invoice["id"]:
+            continue
+        try:
+            value = Decimal(str(payment.get("amount")).strip().replace(",", "."))
+        except InvalidOperation:
+            continue
+        if value.is_finite():
+            total += value
+    return (amount - total).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP) <= 0
+
+
+def reconcile_payments(tx, actor, *records):
+    refs = {row["invoiceId"] for row in records if row and row.get("invoiceId")}
+    for invoice_id in refs:
+        invoice = crm.get_record(tx, "invoices", invoice_id)
+        if invoice:
+            invoice_changed(tx, invoice_id, invoice, invoice, actor=actor, allow_new=False)
+
+
 def _due(invoice: dict) -> str | None:
     try:
         return date.fromisoformat(str(invoice.get("due") or "").strip()).isoformat()
@@ -110,12 +138,18 @@ def invoice_changed(tx, invoice_id: str, before: dict | None, after: dict | None
     if task and (task.get("_automationRule") != RULE_ID or task.get("refId") != invoice_id):
         return  # Do not overwrite a manually supplied task with the same ID.
     closed = _closed_action(after)
+    if not closed and invoice_paid(tx, after):
+        closed = ("completed", "payment_ledger")
     if task:
+        if not closed and task.get("status") == "Выполнена" and task.get("_completionSource") == "payment_ledger":
+            crm._write(tx, "tasks", crm._record_data({**task, "status": "Открыта", "_completionSource": None}, task_id), task_id)
+            _record_activity(tx, "reopened", actor=actor, invoice_id=invoice_id, task_id=task_id)
+            return
         if task.get("status") in _FINAL_TASK:
             return
         if closed:
             action, reason = closed
-            next_task = {**task, "status": "Выполнена" if action == "completed" else "Отменена"}
+            next_task = {**task, "status": "Выполнена" if action == "completed" else "Отменена", "_completionSource": reason}
             crm._write(tx, "tasks", crm._record_data(next_task, task_id), task_id)
             _record_activity(tx, action, actor=actor, invoice_id=invoice_id, task_id=task_id, reason=reason)
         elif before and _due(before) != _due(after) and task.get("due") == _due(before):

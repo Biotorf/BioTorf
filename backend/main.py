@@ -1713,11 +1713,29 @@ def _check_coll(coll: str) -> str:
     return coll
 
 
+def _sales_scope(request, state):
+    if request.state.role != "sales":
+        return None
+    from crm_access import SalesScope
+    profile = users.get(request.state.user) or {}
+    return SalesScope(state, request.state.user, profile.get("name"))
+
+
+def _check_sales_record(conn, request, coll, rid):
+    if request.state.role != "sales":
+        return
+    scope = _sales_scope(request, crm.get_state(conn))
+    if not scope.permits(coll, crm.get_record(conn, coll, rid)):
+        raise HTTPException(404, "Запись не найдена.")
+
+
 @app.get("/api/crm/state")
-def crm_state():
+def crm_state(request: Request):
     """Полный снимок CRM-данных для первичной загрузки фронтенда."""
     with closing(store.connect()) as conn:
-        return crm.get_state(conn)
+        state = crm.get_state(conn)
+        scope = _sales_scope(request, state)
+        return scope.filter(state) if scope else state
 
 
 def _editable_crm_options(role: str) -> set[str]:
@@ -1792,7 +1810,17 @@ def crm_put_state(body: dict, request: Request):
             raise HTTPException(403, f"Роль не может изменять таблицу «{coll}»")
     try:
         with closing(store.connect()) as conn:
-            return crm.put_state(conn, body, actor=request.state.user)
+            scope = _sales_scope(request, crm.get_state(conn)) if role == "sales" else None
+            if scope:
+                for coll in crm.COLLECTIONS:
+                    for row in body.get(coll, []):
+                        if isinstance(row, dict):
+                            existing = scope.rows.get(coll, {}).get(str(row.get("id") or ""))
+                            if not scope.permits(coll, existing) or (coll != "farms" and not row.get("_delete") and not scope.permits(coll, row)):
+                                raise HTTPException(403, "Запись относится к недоступному клиенту.")
+            state = crm.put_state(conn, body, actor=request.state.user)
+            scope = _sales_scope(request, state) if scope else None
+            return scope.filter(state) if scope else state
     except crm.ConflictError as e:
         raise _crm_conflict(e)
     except ValueError as e:
@@ -1860,6 +1888,7 @@ def confirm_sales_order(source: str, source_id: str, request: Request):
         raise HTTPException(403, "Недостаточно прав для подтверждения заказа.")
     try:
         with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+            _check_sales_record(tx, request, source, source_id)
             return sales.confirm_order(tx, source, source_id, actor=request.state.user)
     except inventory.InventoryConflict as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -1875,6 +1904,7 @@ def cancel_sales_order(order_id: str, request: Request):
         raise HTTPException(403, "Недостаточно прав для отмены заказа.")
     try:
         with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+            _check_sales_record(tx, request, "orders", order_id)
             return sales.cancel_order(tx, order_id, actor=request.state.user)
     except inventory.InventoryConflict as exc:
         raise HTTPException(409, str(exc)) from exc
@@ -1883,9 +1913,10 @@ def cancel_sales_order(order_id: str, request: Request):
 
 
 @app.get("/api/crm/journeys/{journey_id}/process")
-def crm_journey_process(journey_id: str):
+def crm_journey_process(journey_id: str, request: Request):
     """Собранный сквозной процесс: маршрут + все связанные объекты."""
     with closing(store.connect()) as conn:
+        _check_sales_record(conn, request, "journeys", journey_id)
         proc = crm.build_process(conn, journey_id)
     if not proc:
         raise HTTPException(404, "Маршрут не найден")
@@ -1893,9 +1924,12 @@ def crm_journey_process(journey_id: str):
 
 
 @app.get("/api/crm/{coll}")
-def crm_list(coll: str):
+def crm_list(coll: str, request: Request):
     _check_coll(coll)
     with closing(store.connect()) as conn:
+        if request.state.role == "sales":
+            state = crm.get_state(conn)
+            return {"items": _sales_scope(request, state).filter(state)[coll]}
         return {"items": crm.list_records(conn, coll)}
 
 
@@ -1918,6 +1952,13 @@ def crm_import(coll: str, body: dict, request: Request):
         _require_crm_admin(request)
     try:
         with closing(store.connect()) as conn:
+            if request.state.role == "sales":
+                scope = _sales_scope(request, crm.get_state(conn))
+                for row in records:
+                    if isinstance(row, dict):
+                        current = scope.rows.get(coll, {}).get(str(row.get("id") or ""))
+                        if not scope.permits(coll, current) or (coll != "farms" and not scope.permits(coll, row)):
+                            raise HTTPException(403, "Запись относится к недоступному клиенту.")
             return crm.import_collection(conn, coll, records, mode, actor=request.state.user, manual=body.get("manual") is True)
     except crm.ConflictError as e:
         raise _crm_conflict(e)
@@ -1943,6 +1984,9 @@ def crm_create(coll: str, body: dict, request: Request):
     _check_coll(coll)
     try:
         with closing(store.connect()) as conn:
+            if request.state.role == "sales" and coll != "farms":
+                if not _sales_scope(request, crm.get_state(conn)).permits(coll, body):
+                    raise HTTPException(403, "Запись относится к недоступному клиенту.")
             return crm.upsert(conn, coll, {**body, "_expectedRev": None}, actor=request.state.user)
     except crm.ConflictError as e:
         raise _crm_conflict(e)
@@ -1955,6 +1999,7 @@ def crm_update(coll: str, rid: str, body: dict, request: Request):
     _check_coll(coll)
     try:
         with closing(store.connect()) as conn:
+            _check_sales_record(conn, request, coll, rid)
             result = crm.upsert(conn, coll, body, rid, merge=True, require_existing=True, actor=request.state.user)
     except crm.ConflictError as e:
         raise _crm_conflict(e)
@@ -1970,6 +2015,7 @@ def crm_delete(coll: str, rid: str, request: Request, revision: str | None = Non
     _check_coll(coll)
     try:
         with closing(store.connect()) as conn:
+            _check_sales_record(conn, request, coll, rid)
             if not crm.delete(conn, coll, rid, revision, actor=request.state.user):
                 raise HTTPException(404, "Запись не найдена")
     except crm.ConflictError as e:

@@ -140,6 +140,31 @@ class ValuationTest(unittest.TestCase):
         self.assertEqual([(plan["orderId"], plan["qty"]) for plan in plans], [(second["orderId"], 6)])
         self.assertEqual(inventory.get_state(self.conn)["balances"][0]["reserved"], "10")
 
+    def test_full_payment_unlocks_dispatch_and_payment_correction_reopens_task(self):
+        crm.upsert(self.conn, "farms", {"id": "BUYER", "name": "Покупатель"})
+        inventory.post_event(self.conn, {"id": "opening", "type": "opening", "reference": "Тест",
+            "lines": [{"sku": "Home", "warehouse": catalog.FINISHED_WAREHOUSE,
+                       "unit": "шт.", "lot": "L", "qty": 2}]}, actor="test", role="warehouse")
+        crm.upsert(self.conn, "orders", {"id": "ORDER", "farmId": "BUYER", "status": "Новый",
+                   "items": [{"sku": "Home", "packs": 2}], "amount": "100.50"})
+        with crm.write_transaction(self.conn) as tx:
+            sale = sales.confirm_order(tx, "orders", "ORDER", actor="test")
+        crm.upsert(self.conn, "shipments", {"id": "SHIP", "farmId": "BUYER", "date": "2026-12-19",
+                                           "orderId": "ORDER", "items": [{"sku": "Home", "packs": 2}]})
+        payment = {"invoiceId": sale["invoiceId"]}
+        crm.upsert(self.conn, "payments", {**payment, "id": "PART", "amount": "50.25"})
+        with self.assertRaisesRegex(ValueError, "после полной оплаты"):
+            with crm.write_transaction(self.conn) as tx:
+                inventory.dispatch_event(tx, "shipments", "SHIP", actor="test")
+        crm.upsert(self.conn, "payments", {**payment, "id": "FINAL", "amount": "50.25"})
+        self.assertEqual(crm.list_records(self.conn, "tasks")[0]["status"], "Выполнена")
+        crm.delete(self.conn, "payments", "FINAL")
+        self.assertEqual(crm.list_records(self.conn, "tasks")[0]["status"], "Открыта")
+        crm.upsert(self.conn, "payments", {**payment, "id": "FINAL-2", "amount": "50.25"})
+        with crm.write_transaction(self.conn) as tx:
+            inventory.dispatch_event(tx, "shipments", "SHIP", actor="test")
+        self.assertEqual(inventory.get_state(self.conn)["balances"][0]["onHand"], "0")
+
     def test_manual_order_uses_the_same_confirmation_and_accepts_legacy_single_item(self):
         crm.upsert(self.conn, "farms", {"id": "BUYER", "name": "Покупатель"})
         crm.upsert(self.conn, "orders", {"id": "MANUAL", "farmId": "BUYER",

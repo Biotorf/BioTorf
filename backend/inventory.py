@@ -545,6 +545,11 @@ def _validate_event(tx, event: dict, source: dict | None) -> None:
         if not order or order.get("status") in CANCELLED:
             raise ValueError("Для операции нужен действующий заказ")
         _check_document_lines(finished, _document_quantities(order))
+    if kind == "dispatch" and order_id:
+        import crm_automation
+        invoices = [row for row in crm.list_records(tx, "invoices") if row.get("orderId") == order_id]
+        if invoices and not all(crm_automation.invoice_paid(tx, invoice) for invoice in invoices):
+            raise ValueError("Отгрузка доступна после полной оплаты счетов заказа.")
     if kind == "dispatch" and source:
         if source.get("status") in CANCELLED:
             raise ValueError("Нельзя провести отменённую отгрузку")

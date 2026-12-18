@@ -4,7 +4,13 @@ from unittest.mock import patch
 
 import chat_inbox
 import crm
+from crm_access import SalesScope
 import db
+import inventory
+import logistics
+import main
+import sales
+import stock_catalog as catalog
 import users
 
 
@@ -13,7 +19,7 @@ class EmailInboxTest(unittest.TestCase):
         self.conn = sqlite3.connect(":memory:")
         self.conn.row_factory = sqlite3.Row
         self.addCleanup(self.conn.close)
-        self.conn.executescript(crm.SCHEMA_CRM + db.SCHEMA + users.SCHEMA_USERS)
+        self.conn.executescript(crm.SCHEMA_CRM + db.SCHEMA + users.SCHEMA_USERS + logistics.SCHEMA_LOGISTICS)
         crm.upsert(self.conn, "farms", {"id": "BUYER", "name": "Покупатель"})
         crm.upsert(self.conn, "contacts", {"id": "CONTACT", "farmId": "BUYER", "email": "Sales@Example.com"})
         self.conn.execute(
@@ -41,3 +47,51 @@ class EmailInboxTest(unittest.TestCase):
         self.assertEqual(lead["source"], "Email")
         self.assertIn("Нужно 20 штук.", lead["notes"])
         self.assertEqual(lead["commsPeerKey"], "tg:sales@example.com")
+
+
+    def test_sales_scope_hides_other_managers_client_and_linked_payment(self):
+        crm.upsert(self.conn, "farms", {"id": "BUYER", "owner": "Первая"}, merge=True)
+        crm.upsert(self.conn, "farms", {"id": "OTHER", "name": "Другой", "owner": "Вторая"})
+        crm.upsert(self.conn, "orders", {"id": "O", "farmId": "OTHER"})
+        crm.upsert(self.conn, "invoices", {"id": "I", "orderId": "O", "amount": 100})
+        crm.upsert(self.conn, "payments", {"id": "P", "invoiceId": "I", "amount": 20})
+        state = crm.get_state(self.conn)
+        scoped = SalesScope(state, "first", "Первая").filter(state)
+        self.assertEqual([row["id"] for row in scoped["farms"]], ["BUYER"])
+        for coll in ("orders", "invoices", "payments", "tasks"):
+            self.assertEqual(scoped[coll], [])
+
+
+    def test_incoming_request_to_production_payment_and_delivery(self):
+        with patch.object(db, "connect", return_value=self.conn):
+            lead = chat_inbox.create_lead("tg:sales@example.com", None, "sales", "sales")["lead"]
+        crm.upsert(self.conn, "skus", {"id": "PRODUCT", "type": "FINISHED", "unit": "pcs",
+                   "name": "BioTorf Home", "pack": 1, "recipeVersion": "1",
+                   "components": [{"sku": "PASTE", "qty": "0.5"}]})
+        crm.upsert(self.conn, "quotes", {"id": "QUOTE", "status": "Отправлено", "total": 100,
+                   "items": [{"sku": "PRODUCT", "packs": 2, "pack": 1}]})
+        crm.upsert(self.conn, "journeys", {"id": "SALE", "farmId": lead["farmId"],
+                   "leadId": lead["id"], "quoteId": "QUOTE"})
+        with crm.write_transaction(self.conn) as tx:
+            sale = sales.confirm_order(tx, "journeys", "SALE", actor="sales")
+        self.assertEqual(sale["remaining"]["PRODUCT"]["qty"], "2")
+        receipt = main.LogisticsIn(kind="supply", number="RAW", status="Принят", date="2026-12-19", party="Поставщик",
+                                   items=[{"skuId": "PASTE", "qty": 2, "unit": "kg", "lot": "PASTE-A",
+                                           "price": 5, "qcStatus": "Пройден"}])
+        with crm.write_transaction(self.conn) as tx:
+            main.save_logistics_document(tx, receipt, "RAW", "warehouse")
+        [plan] = crm.list_records(self.conn, "production")
+        crm.upsert(self.conn, "production", {**plan, "lot": "FG", "qcStatus": "Пройден",
+                   "actualQty": 2, "status": "Завершено"}, actor="production")
+        lot = inventory.get_state(self.conn, warehouse_type=catalog.FINISHED)["balances"][0]
+        self.assertEqual(lot["reserved"], "2")
+        crm.upsert(self.conn, "payments", {"id": "PAY", "invoiceId": sale["invoiceId"], "amount": 100})
+        shipment = {"id": "SHIP", "farmId": lead["farmId"], "journeyId": "SALE",
+                    "orderId": sale["orderId"], "date": "2026-12-19",
+                    "items": [{"sku": "PRODUCT", "packs": 2}]}
+        crm.upsert(self.conn, "shipments", shipment)
+        with crm.write_transaction(self.conn) as tx:
+            inventory.dispatch_event(tx, "shipments", "SHIP", actor="warehouse")
+        delivered = crm.upsert(self.conn, "shipments", {**shipment, "received": True, "status": "Получено клиентом"})
+        self.assertTrue(delivered["received"])
+        self.assertEqual(inventory.get_state(self.conn, warehouse_type=catalog.FINISHED)["balances"][0]["onHand"], "0")

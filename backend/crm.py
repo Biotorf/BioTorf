@@ -327,6 +327,9 @@ def _write_crm_record(tx, coll, document, rid, current, *, actor, allow_new_auto
         import stock_migration
         stock_migration.sync_item(tx, saved)
     _invoice_automation(tx, coll, rid, current, saved, actor=actor, allow_new=allow_new_automation)
+    if coll == "payments":
+        import crm_automation
+        crm_automation.reconcile_payments(tx, actor, current, saved)
     return saved
 
 
@@ -416,6 +419,9 @@ def delete(conn, coll: str, rid: str, expected_revision=None, *, actor: str = "C
         _remember_deletions(tx, coll, rid)
         tx.execute("DELETE FROM crm_records WHERE coll=? AND id=?", (coll, rid))
         _invoice_automation(tx, coll, rid, current, None, actor=actor)
+        if coll == "payments":
+            import crm_automation
+            crm_automation.reconcile_payments(tx, actor, current)
         return True
 
 
@@ -471,6 +477,7 @@ def put_state(conn, payload: dict, *, actor: str = "CRM") -> dict:
 
     conflicts = 0
     invoice_changes = []
+    payment_changes = []
     with write_transaction(conn) as tx:
         for coll, rid, rec in incoming:
             current = get_record(tx, coll, rid)
@@ -485,6 +492,8 @@ def put_state(conn, payload: dict, *, actor: str = "CRM") -> dict:
                 tx.execute("DELETE FROM crm_records WHERE coll=? AND id=?", (coll, rid))
                 if coll == "invoices":
                     invoice_changes.append((rid, current, None))
+                if coll == "payments":
+                    payment_changes.append(current)
                 continue
             document = _record_data(rec, rid)
             if current and document == _record_data(current, rid):
@@ -501,8 +510,13 @@ def put_state(conn, payload: dict, *, actor: str = "CRM") -> dict:
                      if coll in {"skus", "production", "shipments", "orders", "purchaseOrders"} else _write(tx, coll, document, rid))
             if coll == "invoices":
                 invoice_changes.append((rid, current, saved))
+            if coll == "payments":
+                payment_changes.extend((current, saved))
         for rid, before, after in invoice_changes:
             _invoice_automation(tx, "invoices", rid, before, after, actor=actor)
+        if payment_changes:
+            import crm_automation
+            crm_automation.reconcile_payments(tx, actor, *payment_changes)
         return {**get_state(tx), "conflicts": conflicts, "_delta": delta}
 
 
@@ -535,6 +549,7 @@ def import_collection(conn, coll: str, records: list, mode: str = "merge", *,
     with write_transaction(conn) as tx:
         removed = 0
         replaced_invoices = {}
+        replaced_payments = list_records(tx, "payments") if coll == "payments" and mode == "replace" else []
         if mode == "replace":
             if coll == "invoices":
                 replaced_invoices = {row["id"]: row for row in list_records(tx, coll)}
@@ -567,6 +582,9 @@ def import_collection(conn, coll: str, records: list, mode: str = "merge", *,
         for rid, previous in replaced_invoices.items():
             if rid not in seen:
                 _invoice_automation(tx, coll, rid, previous, None, actor=actor)
+        if replaced_payments:
+            import crm_automation
+            crm_automation.reconcile_payments(tx, actor, *replaced_payments)
         total = tx.execute("SELECT count(*) FROM crm_records WHERE coll=?", (coll,)).fetchone()[0]
         return {"created": created, "updated": updated, "removed": removed,
                 "total": total, "records": affected}
@@ -584,7 +602,12 @@ def wipe_collection(conn, coll: str, *, actor: str = "CRM") -> int:
             _protect_stock_history(tx, coll, ids)
             _remove_stock_items(tx, coll, ids)
         _remember_deletions(tx, coll)
-        return tx.execute("DELETE FROM crm_records WHERE coll=?", (coll,)).rowcount
+        payments = list_records(tx, coll) if coll == "payments" else []
+        removed = tx.execute("DELETE FROM crm_records WHERE coll=?", (coll,)).rowcount
+        if payments:
+            import crm_automation
+            crm_automation.reconcile_payments(tx, actor, *payments)
+        return removed
 
 
 # ── Сборка сквозного процесса (руководство §3) ──────────────────────
