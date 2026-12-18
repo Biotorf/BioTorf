@@ -19,6 +19,7 @@ REST API для ленты «Коммуникации» (звонки + Telegram
     docs: http://localhost:8787/docs
 """
 
+import base64
 import hashlib
 import hmac
 import json
@@ -240,6 +241,11 @@ def _ensure_schema():
             record_photos.init_tables(conn)
             users.init_tables(conn)
             employee_messages.init_tables(conn)
+            conn.execute(
+                "CREATE TABLE IF NOT EXISTS employee_profiles ("
+                "login TEXT PRIMARY KEY REFERENCES users(login) ON DELETE CASCADE, "
+                "details TEXT NOT NULL DEFAULT '{}', photo BYTEA)"
+            )
         with store.connect() as conn:
             crm.backfill_card_numbers(conn)
         _ensure_channels_schema()
@@ -2381,7 +2387,15 @@ def users_delete(login: str, request: Request):
 
 
 # ── REST: профиль своего аккаунта (доступен и pending-сотрудникам) ───────────
+PROFILE_DETAIL_FIELDS = ("department", "location", "telegram", "extension", "workHours")
+
+
 class ProfileIn(BaseModel):
+    department: str | None = Field(None, max_length=100)
+    location: str | None = Field(None, max_length=100)
+    telegram: str | None = Field(None, max_length=80)
+    extension: str | None = Field(None, max_length=24)
+    workHours: str | None = Field(None, max_length=100)
     name: str | None = Field(None, max_length=64)
     position: str | None = Field(None, max_length=64)
     phone: str | None = Field(None, max_length=32)
@@ -2396,6 +2410,13 @@ def me_profile(request: Request):
     if not u:
         raise HTTPException(404, "Аккаунт не найден")
     u.pop("pw_hash", None)
+    with closing(store.connect()) as conn:
+        profile = conn.execute("SELECT details,photo FROM employee_profiles WHERE login=?", (u["login"],)).fetchone()
+    if profile:
+        details = json.loads(profile[0])
+        u.update({key: details.get(key, "") for key in PROFILE_DETAIL_FIELDS})
+        if profile[1]:
+            u["photo"] = "data:image/webp;base64," + base64.b64encode(profile[1]).decode("ascii")
     u["roleName"] = auth.ROLES.get(u["role"], "Ожидает подтверждения")
     return u
 
@@ -2403,11 +2424,47 @@ def me_profile(request: Request):
 @app.patch("/api/me/profile")
 def me_profile_patch(body: ProfileIn, request: Request):
     """Сотрудник сам заполняет данные своего профиля (PATCH-семантика)."""
-    code, payload = users.update_profile(request.state.user, body.model_dump(exclude_unset=True))
+    fields = body.model_dump(exclude_unset=True)
+    details = {key: (fields.pop(key) or "").strip() for key in PROFILE_DETAIL_FIELDS if key in fields}
+    code, payload = users.update_profile(request.state.user, fields) if fields or not details else (200, {})
     if code != 200:
         raise HTTPException(code, payload.get("detail", "Ошибка"))
+    if details:
+        with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+            current = tx.execute("SELECT details FROM employee_profiles WHERE login=?", (request.state.user,)).fetchone()
+            merged = {**(json.loads(current[0]) if current else {}), **details}
+            tx.execute(
+                "INSERT INTO employee_profiles(login,details) VALUES (?,?) "
+                "ON CONFLICT(login) DO UPDATE SET details=excluded.details",
+                (request.state.user, json.dumps(merged, ensure_ascii=False)),
+            )
     log.info("%s обновил профиль", _who(request))
     return payload
+
+
+@app.post("/api/me/profile/photo")
+def me_photo_upload(request: Request, file: UploadFile = File(...)):
+    if not users.get(request.state.user):
+        raise HTTPException(404, "Аккаунт не найден")
+    try:
+        raw = file.file.read(record_photos.MAX_BYTES + 1)
+        if len(raw) > record_photos.MAX_BYTES:
+            raise HTTPException(413, "Фото должно весить до 8 МБ.")
+        _, thumbnail, _, _ = record_photos._prepare_image(raw)
+    finally:
+        file.file.close()
+    with closing(store.connect()) as conn, conn:
+        conn.execute(
+            "INSERT INTO employee_profiles(login,photo) VALUES (?,?) ON CONFLICT(login) DO UPDATE SET photo=excluded.photo",
+            (request.state.user, thumbnail),
+        )
+    return {"photo": "data:image/webp;base64," + base64.b64encode(thumbnail).decode("ascii")}
+
+
+@app.delete("/api/me/profile/photo", status_code=204)
+def me_photo_delete(request: Request):
+    with closing(store.connect()) as conn, conn:
+        conn.execute("UPDATE employee_profiles SET photo=NULL WHERE login=?", (request.state.user,))
 
 
 class PasswordIn(BaseModel):

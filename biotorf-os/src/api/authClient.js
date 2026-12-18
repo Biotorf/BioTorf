@@ -75,7 +75,7 @@ async function apiFetch(path, opts = {}) {
   const token = authState.token;
   const resp = await fetch(COMMS_API_URL + path, {
     ...opts,
-    headers: { 'Content-Type': 'application/json', ...authHeaders(), ...(opts.headers || {}) },
+    headers: { ...(opts.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...authHeaders(), ...(opts.headers || {}) },
     signal: AbortSignal.timeout(8000),
   });
   if (!resp.ok) {
@@ -88,6 +88,13 @@ async function apiFetch(path, opts = {}) {
   }
   return resp.status === 204 ? null : resp.json();
 }
+
+export function uploadMyPhoto(file) {
+  const body = new FormData();
+  body.append('file', file);
+  return apiFetch('/api/me/profile/photo', { method: 'POST', body });
+}
+export function deleteMyPhoto() { return apiFetch('/api/me/profile/photo', { method: 'DELETE' }); }
 
 export function getMyProfile() { return apiFetch('/api/me/profile'); }
 export function saveMyProfile(data) { return apiFetch('/api/me/profile', { method: 'PATCH', body: JSON.stringify(data) }); }

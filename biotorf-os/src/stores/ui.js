@@ -6,7 +6,7 @@ import { defineAsyncComponent, markRaw } from 'vue';
 const VALID_VIEWS = [
   'dashboard', 'automation', 'registry', 'crm', 'comms', 'pipeline', 'pilots', 'knowledge', 'social',
   'products', 'orders', 'production', 'warehouse', 'shipments', 'finance',
-  'tasks', 'analytics', 'journey', 'calendar', 'media', 'notifications', 'employees', 'channels', 'organization',
+  'tasks', 'analytics', 'journey', 'calendar', 'media', 'notifications', 'employees', 'channels', 'organization', 'profile',
 ];
 function viewFromHash() {
   const v = (location.hash || '').replace(/^#\/?/, '').split('?')[0];
@@ -94,11 +94,13 @@ export const useUiStore = defineStore('ui', {
       this.openModal('Справка BioTorf', () => import('@/components/ui/ManualPanel.vue'), { section });
     },
     openEmployeeMessages(initialPeer = '') {
-      this.openModal('Переписка с коллегами', () => import('@/components/auth/EmployeeMessages.vue'), { initialPeer });
+      this.closeModal();
+      this.go('profile', { tab: 'messages', ...(initialPeer ? { peer: initialPeer } : {}) });
     },
     openMyProfile() {
       // модалка профиля сотрудника — открывается из мини-профиля топбара
-      this.openModal('Мой профиль', () => import('@/components/auth/ProfileModal.vue'), {});
+      if (this.role === 'pending') this.openModal('Мой профиль', () => import('@/components/auth/ProfileModal.vue'), {});
+      else this.go('profile');
     },
   },
 });

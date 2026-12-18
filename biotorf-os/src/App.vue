@@ -202,6 +202,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', onHashChange));
 
 const views = {
   automation: markRaw(defineAsyncComponent(() => import('@/views/AutomationView.vue'))),
+  profile: markRaw(defineAsyncComponent(() => import('@/views/ProfileView.vue'))),
   dashboard: markRaw(defineAsyncComponent(() => import('@/views/DashboardView.vue'))),
   registry: markRaw(defineAsyncComponent(() => import('@/views/RegistryView.vue'))),
   crm: markRaw(defineAsyncComponent(() => import('@/views/CrmView.vue'))),

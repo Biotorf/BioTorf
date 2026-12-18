@@ -1,8 +1,8 @@
 <script setup>
 // Модалка «Профиль сотрудника»: данные заполняет сам сотрудник.
 import { ref, onMounted } from 'vue';
-import { MessageCircle, Shield } from 'lucide-vue-next';
-import { authState, getMyProfile, saveMyProfile, changeMyPassword } from '@/api/authClient';
+import { Camera, Shield } from 'lucide-vue-next';
+import { authState, getMyProfile, saveMyProfile, changeMyPassword, uploadMyPhoto, deleteMyPhoto } from '@/api/authClient';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
@@ -10,7 +10,35 @@ const loading = ref(true);
 const saving = ref(false);
 const error = ref('');
 const saved = ref(false);
-const p = ref({ name: '', position: '', phone: '', email: '', note: '' });
+const fields = ['name', 'position', 'phone', 'email', 'note', 'department', 'location', 'telegram', 'extension', 'workHours'];
+const p = ref(Object.fromEntries(fields.map((key) => [key, ''])));
+const photo = ref('');
+const photoBusy = ref(false);
+const photoError = ref('');
+
+async function changePhoto(event) {
+  const file = event.target.files[0];
+  event.target.value = '';
+  if (!file || photoBusy.value) return;
+  photoBusy.value = true;
+  photoError.value = '';
+  try {
+    photo.value = (await uploadMyPhoto(file)).photo;
+  } catch (failure) {
+    photoError.value = failure.message;
+  } finally { photoBusy.value = false; }
+}
+
+async function clearPhoto() {
+  photoBusy.value = true;
+  photoError.value = '';
+  try {
+    await deleteMyPhoto();
+    photo.value = '';
+  } catch (failure) {
+    photoError.value = failure.message;
+  } finally { photoBusy.value = false; }
+}
 const role = ref(''); const roleName = ref(''); const loginName = ref('');
 
 // смена пароля
@@ -21,7 +49,8 @@ const passMsg = ref('');
 onMounted(async () => {
   try {
     const me = await getMyProfile();
-    p.value = { name: me.name || '', position: me.position || '', phone: me.phone || '', email: me.email || '', note: me.note || '' };
+    p.value = Object.fromEntries(fields.map((key) => [key, me[key] || '']));
+    photo.value = me.photo || '';
     role.value = me.role; roleName.value = me.roleName || ''; loginName.value = me.login || ui.login || '';
   } catch (e) { error.value = e.message || 'Не удалось загрузить профиль'; }
   finally { loading.value = false; }
@@ -57,7 +86,7 @@ async function changePass() {
     <div v-if="loading" class="muted">Загрузка…</div>
     <template v-else>
       <div class="head">
-        <div class="avatar">{{ (p.name || loginName || '?')[0].toUpperCase() }}</div>
+        <div class="avatar"><img v-if="photo" :src="photo" alt="Фото профиля"><span v-else>{{ (p.name || loginName || '?')[0].toUpperCase() }}</span></div>
         <div>
           <b>{{ p.name || loginName }}</b>
           <div v-if="p.position">{{ p.position }}</div>
@@ -65,14 +94,24 @@ async function changePass() {
         </div>
       </div>
 
-      <button v-if="authState.token && role !== 'pending'" type="button" class="btn messages" @click="ui.openEmployeeMessages()">
-        <MessageCircle :size="18" aria-hidden="true" /> Переписка с коллегами
-      </button>
+      <div class="row photo-actions">
+        <label class="btn slim photo-upload">
+          <Camera :size="16" aria-hidden="true" /> {{ photo ? 'Заменить фото' : 'Добавить фото' }}
+          <input type="file" accept="image/jpeg,image/png,image/webp" :disabled="photoBusy" @change="changePhoto">
+        </label>
+        <button v-if="photo" type="button" class="btn slim ghost" :disabled="photoBusy" @click="clearPhoto">Удалить фото</button>
+      </div>
+      <p v-if="photoError" class="msg err" role="alert">{{ photoError }}</p>
       <form class="profile-fields" @submit.prevent="save">
       <label class="fl">Имя<input v-model="p.name" class="input" placeholder="Иван Петров" /></label>
       <label class="fl">Должность<input v-model="p.position" class="input" placeholder="Агроном-консультант" /></label>
       <label class="fl">Телефон<input v-model="p.phone" class="input" placeholder="+7 900 000-00-00" /></label>
       <label class="fl">E-mail<input v-model="p.email" class="input" placeholder="name@biotorf.ru" /></label>
+      <label class="fl">Отдел<input v-model="p.department" class="input" maxlength="100" /></label>
+      <label class="fl">Офис / город<input v-model="p.location" class="input" maxlength="100" /></label>
+      <label class="fl">Telegram<input v-model="p.telegram" class="input" maxlength="80" placeholder="@username" /></label>
+      <label class="fl">Добавочный номер<input v-model="p.extension" class="input" maxlength="24" /></label>
+      <label class="fl full">Рабочие часы<input v-model="p.workHours" class="input" maxlength="100" placeholder="Пн–Пт, 09:00–18:00" /></label>
       <label class="fl full">О себе / заметки<textarea v-model="p.note" class="input" rows="3" placeholder="Регион, специализация…"></textarea></label>
 
       <p v-if="error" class="msg err full" role="alert">{{ error }}</p>
@@ -113,7 +152,11 @@ async function changePass() {
 .passbox{display:flex;flex-direction:column;gap:8px;border-top:1px dashed #d8e2dc;padding-top:10px}
 .head b{display:block;font-size:18px}
 .messages,.row .ghost{display:inline-flex;align-items:center;gap:7px;justify-content:center}
-.messages{align-self:flex-start}
+.avatar{overflow:hidden}
+.avatar img{width:100%;height:100%;object-fit:cover}
+.photo-upload{position:relative;display:inline-flex;align-items:center;gap:7px;cursor:pointer}
+.photo-upload input{position:absolute;inset:0;width:100%;opacity:0;cursor:pointer}
+.photo-upload:focus-within{outline:2px solid var(--primary)}
 .profile-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .full{grid-column:1/-1}
 @media(max-width:450px){.profile-fields{grid-template-columns:1fr}}

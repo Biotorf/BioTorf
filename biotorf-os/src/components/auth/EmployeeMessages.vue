@@ -7,6 +7,13 @@ import { useUiStore } from '@/stores/ui';
 const props = defineProps({ initialPeer: { type: String, default: '' } });
 const ui = useUiStore();
 const people = ref([]);
+const search = ref('');
+const colleagues = computed(() => {
+  const query = search.value.trim().toLocaleLowerCase('ru');
+  return people.value.filter((item) => [item.name, item.login, item.position].some(
+    (value) => String(value || '').toLocaleLowerCase('ru').includes(query),
+  ));
+});
 const peer = ref(props.initialPeer);
 const history = ref([]);
 const earlier = ref([]);
@@ -110,13 +117,18 @@ async function send() {
 
 <template>
   <div class="employee-chat">
-    <label class="field">Сотрудник
-      <select v-model="peer" class="select" :disabled="busy">
-        <option value="">Выберите коллегу</option>
-        <option v-if="peer && !person" :value="peer">{{ peer }}</option>
-        <option v-for="item in people" :key="item.login" :value="item.login">{{ item.name }}{{ item.position ? ' · ' + item.position : '' }}</option>
-      </select>
-    </label>
+    <aside class="colleague-list" aria-label="Коллеги">
+      <input v-model="search" class="input" type="search" aria-label="Поиск коллег" placeholder="Найти коллегу">
+      <p v-if="!colleagues.length" class="mini">Коллеги не найдены.</p>
+      <button v-for="item in colleagues" :key="item.login" type="button" class="colleague"
+        :aria-pressed="peer === item.login" :disabled="busy" @click="peer = item.login">
+        <strong>{{ item.name }}</strong>
+        <span v-if="item.position" class="mini">{{ item.position }}</span>
+      </button>
+    </aside>
+    <div class="conversation">
+    <h2 v-if="peer">{{ person?.name || peer }}</h2>
+    <p v-else class="mini">Выберите коллегу, чтобы открыть переписку.</p>
     <div v-if="peer" ref="transcript" class="transcript" aria-label="История переписки">
       <p v-if="loading" class="mini">Загрузка переписки…</p>
       <p v-else-if="!history.length" class="mini">Сообщений пока нет.</p>
@@ -132,11 +144,20 @@ async function send() {
       <button class="btn primary" type="submit" :disabled="busy || !text.trim()"><Send :size="16" aria-hidden="true" /> Отправить</button>
     </form>
     <p v-if="error" class="danger-text" role="alert">{{ error }}</p>
+    </div>
   </div>
 </template>
 
 <style scoped>
-.employee-chat { display: grid; gap: 12px; }
+.employee-chat { display: grid; grid-template-columns: minmax(160px, 230px) minmax(0, 1fr); gap: 16px; }
+.colleague-list, .conversation { min-width: 0; display: grid; gap: 8px; align-content: start; }
+.colleague-list { max-height: 60vh; overflow: auto; }
+.colleague { display: grid; gap: 2px; text-align: start; border: 0; border-radius: 9px; padding: 8px; color: var(--ink); background: var(--surface-soft); }
+.colleague[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+@media (max-width: 620px) {
+  .employee-chat { grid-template-columns: 1fr; }
+  .colleague-list { max-height: 190px; }
+}
 .transcript { display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 155px; max-height: 47vh; padding: 12px; border-radius: 12px; background: var(--surface-soft); }
 .bubble { align-self: flex-start; background: var(--panel); border: 1px solid var(--border); border-radius: 12px 12px 12px 3px; padding: 7px 10px; max-width: 88%; white-space: pre-wrap; overflow-wrap: anywhere; }
 .bubble.own { align-self: flex-end; background: var(--accent-soft); border-color: var(--accent-border); border-radius: 12px 12px 3px 12px; }
