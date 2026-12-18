@@ -871,16 +871,6 @@ export const useDbStore = defineStore('db', {
     pushCrmState() {
       return serializeCrm(this.crmSync, () => this.flushCrmChanges());
     },
-    cleanupWarehouse(confirm) {
-      return serializeCrm(this.crmSync, async () => {
-        await crmApi.warehouseCleanup(confirm);
-        const collections = ['warehouse', 'production', 'shipments', 'skus'];
-        for (const coll of collections) this.crmSync.pending[coll].clear();
-        acceptCrmState(this.crmSync, this.data, Object.fromEntries(collections.map((coll) => [coll, []])), collections);
-        this.data.logistics = [];
-        this.persistCrmCache();
-      });
-    },
     retryCrmSync() {
       return hasCrmChanges(this.crmSync) ? this.pushCrmState() : this.pullCrmState();
     },

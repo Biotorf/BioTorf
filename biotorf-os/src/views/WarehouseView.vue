@@ -1,7 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from 'vue';
-import { crmApi } from '@/api/crmClient';
-import { useUiStore } from '@/stores/ui';
+import { computed, ref } from 'vue';
 import { checkApi } from '@/api/commsClient';
 import { usePermissions } from '@/composables/usePermissions';
 import CrmRowModal from '@/components/CrmRowModal.vue';
@@ -11,38 +9,6 @@ import ManualLink from '@/components/ui/ManualLink.vue';
 import { useDbStore } from '@/stores/db';
 
 const db = useDbStore();
-const ui = useUiStore();
-const cleanupAvailable = ref(false);
-const cleanupOpen = ref(false);
-const cleanupBusy = ref(false);
-const cleanupPhrase = ref('');
-const cleanupError = ref('');
-const ledgerRevision = ref(0);
-onMounted(async () => {
-  if (ui.role !== 'director') return;
-  try {
-    cleanupAvailable.value = (await crmApi.warehouseCleanupStatus()).available;
-  } catch { /* The cleanup action is available only when the server confirms it. */ }
-});
-
-async function cleanupWarehouse() {
-  if (cleanupBusy.value || cleanupPhrase.value !== 'ОЧИСТИТЬ СКЛАД') return;
-  cleanupBusy.value = true;
-  cleanupError.value = '';
-  try {
-    await db.cleanupWarehouse(cleanupPhrase.value);
-    cleanupAvailable.value = false;
-    cleanupOpen.value = false;
-    editing.value = null;
-    ledgerRevision.value += 1;
-    deleteNotice.value = 'Складские разделы очищены.';
-  } catch (error) {
-    cleanupError.value = error.message;
-  } finally {
-    cleanupBusy.value = false;
-  }
-}
-
 const { canEdit } = usePermissions();
 const deleting = ref(null);
 const editing = ref(null);
@@ -79,25 +45,10 @@ const legacyRows = computed(() => (Array.isArray(db.warehouse) ? db.warehouse : 
       </div>
     </div>
 
-    <button v-if="cleanupAvailable && !cleanupOpen" type="button" class="btn danger-text" @click="cleanupOpen = true">
-      Очистить складские разделы
-    </button>
-    <form v-if="cleanupOpen" class="panel legacy-warehouse" @submit.prevent="cleanupWarehouse">
-      <h2>Очистить складские разделы</h2>
-      <p>Будут удалены каталог, рецептуры, производство, поставки, отгрузки, остатки и движения. Операция необратима.</p>
-      <label>Введите «ОЧИСТИТЬ СКЛАД»
-        <input v-model="cleanupPhrase" class="input" :disabled="cleanupBusy" autocomplete="off" />
-      </label>
-      <div class="actionbar">
-        <button type="submit" class="btn danger-text" :disabled="cleanupBusy || cleanupPhrase !== 'ОЧИСТИТЬ СКЛАД'">Удалить данные</button>
-        <button type="button" class="btn ghost" :disabled="cleanupBusy" @click="cleanupOpen = false">Отмена</button>
-      </div>
-      <p v-if="cleanupError" role="alert">{{ cleanupError }}</p>
-    </form>
     <p v-if="deleteError" class="note danger-text" role="alert">{{deleteError}}</p>
     <p v-if="deleteNotice" class="note" role="status">{{deleteNotice}}</p>
     <CrmRowModal v-if="editing" :key="editing.id" inline coll="warehouse" :record="editing" @close="editing = null" />
-    <InventoryLedger :key="ledgerRevision" @legacy-mode="legacyMode = $event">
+    <InventoryLedger @legacy-mode="legacyMode = $event">
       <template #legacy>
         <h2>Прежний складской реестр</h2>
         <p class="mini">Правки в прежнем реестре сохраняются отдельно от складского журнала.</p>
