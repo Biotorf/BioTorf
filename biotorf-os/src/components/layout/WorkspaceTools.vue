@@ -1,4 +1,5 @@
 <script setup>
+import { Bell, CalendarDays, Settings } from 'lucide-vue-next';
 import { ref, useId } from 'vue';
 import ThemeToggle from '@/components/ui/ThemeToggle.vue';
 import { useNotifications } from '@/composables/useNotifications';
@@ -31,16 +32,16 @@ function openNotification(item) {
 <template>
   <div class="workspace-tools">
     <button class="btn slim tool-icon" type="button" aria-label="Календарь на сегодня" title="Календарь на сегодня" @click="showToday">
-      <span aria-hidden="true">▦</span>
+      <CalendarDays :size="18" aria-hidden="true" />
     </button>
     <button class="btn slim tool-icon" type="button" aria-label="Уведомления" title="Уведомления"
       data-tour="notifications-trigger" :popovertarget="notificationsId">
-      <span aria-hidden="true">🔔</span>
+      <Bell :size="18" aria-hidden="true" />
       <span v-if="notifications.length" class="notification-count" :aria-label="'Событий: ' + notifications.length">{{ Math.min(notifications.length, 99) }}</span>
     </button>
     <button class="btn slim tool-icon" type="button" aria-label="Настройки" title="Настройки"
       data-tour="settings-trigger" :popovertarget="settingsId">
-      <span aria-hidden="true">⚙</span>
+      <Settings :size="18" aria-hidden="true" />
     </button>
   </div>
 
@@ -77,7 +78,7 @@ function openNotification(item) {
 
 <style scoped>
 .workspace-tools { display: flex; gap: 5px; }
-.tool-icon { position: relative; font-size: 17px; min-width: 35px; min-height: 35px; padding: 3px 7px; }
+.tool-icon { display: inline-grid; place-items: center; position: relative; font-size: 17px; min-width: 35px; min-height: 35px; padding: 3px 7px; }
 .notification-count { position: absolute; inset: -5px -5px auto auto; min-width: 17px; border-radius: 12px; background: var(--primary); color: var(--primary-ink); padding: 1px 3px; font-size: 10px; }
 .workspace-popover { position: fixed; inset: 62px 14px auto auto; margin: 0; width: min(350px, calc(100vw - 28px)); max-height: calc(100dvh - 84px); overflow: auto; padding: 16px; border: 1px solid var(--border); border-radius: 12px; color: var(--ink); background: var(--panel); box-shadow: var(--elevation); }
 .workspace-popover h2 { margin-bottom: 12px; }

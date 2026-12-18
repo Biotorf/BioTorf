@@ -82,6 +82,11 @@ function advance() {
   }
 }
 
+function showManual(section) {
+  emit('close');
+  nextTick(() => ui.openManual(section));
+}
+
 function close() {
   emit('close');
 }
@@ -275,7 +280,7 @@ onBeforeUnmount(() => {
             </li>
           </ul>
           <footer class="academy-links">
-            <a href="/manual.html#start" target="_blank" rel="noopener">Открыть текстовую инструкцию</a>
+            <button type="button" class="btn slim ghost" @click="showManual('start')">Открыть текстовую инструкцию</button>
             <span>Прогресс сохраняется в этом браузере.</span>
           </footer>
         </template>
@@ -289,7 +294,7 @@ onBeforeUnmount(() => {
           <ul class="takeaways">
             <li v-for="item in course.takeaways" :key="item">{{ item }}</li>
           </ul>
-          <a class="training-manual" :href="`/manual.html#${course.manual}`" target="_blank" rel="noopener">Открыть инструкцию по теме</a>
+          <button type="button" class="btn slim ghost training-manual" @click="showManual(course.manual)">Открыть инструкцию по теме</button>
           <footer class="training-controls">
             <button type="button" class="btn ghost" @click="showCourses">Все курсы</button>
             <button v-if="nextCourse" type="button" class="btn primary" @click="launch(nextCourse)">Следующий курс</button>
