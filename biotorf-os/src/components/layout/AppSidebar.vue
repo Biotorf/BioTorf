@@ -1,32 +1,26 @@
 <script setup>
 import ServerStatusDot from '@/components/ui/ServerStatusDot.vue';
-import { watch, ref } from 'vue';
+import { computed } from 'vue';
+import { navigationGroup, navigationGroups } from '@/data/navigation';
 import { useUiStore } from '@/stores/ui';
 
 defineProps({ serverResponding: Boolean });
 const ui = useUiStore();
 
+const activeSection = computed(() => navigationGroup(ui.view) || ui.view);
 const primary = [
   ['dashboard', '⌂', 'Главная'],
   ['comms', '✉', 'Входящие'],
   ['crm', '♙', 'Клиенты'],
-  ['journey', '↗', 'Продажи'],
-  ['tasks', '☑', 'Задачи'],
-  ['shipments', '⇄', 'Поставки и отгрузки'],
-  ['production', '⚙', 'Производство'],
-  ['warehouse', '▣', 'Склад'],
+  ['journey', '↗', navigationGroups.journey.label],
+  ['tasks', '☑', navigationGroups.tasks.label],
+  ['warehouse', '▣', navigationGroups.warehouse.label],
 ];
 const extra = [
-  ['orders', 'Заказы'], ['automation', 'Автоматизация'],
-  ['products', 'Каталог товаров'], ['pipeline', 'Воронка сделок'], ['pilots', 'Агрономия'],
-  ['registry', 'Все таблицы'], ['calendar', 'Календарь'], ['analytics', 'Аналитика'],
+  ['pilots', 'Агрономия'], ['registry', 'Все таблицы'], ['analytics', 'Аналитика'],
   ['social', 'Маркетинг'], ['media', 'Медиатека'], ['knowledge', 'База знаний'],
   ['notifications', 'Уведомления'],
 ];
-const more = ref(false);
-watch(() => ui.view, (view) => {
-  if (!primary.some(([key]) => key === view)) more.value = true;
-}, { immediate: true });
 </script>
 
 <template>
@@ -38,16 +32,14 @@ watch(() => ui.view, (view) => {
     <nav class="nav main-nav" aria-label="Основные разделы">
       <button
         v-for="[key, icon, label] in primary" :key="key" :data-tour="'nav-' + key" type="button"
-        :class="{ active: ui.view === key }" :aria-current="ui.view === key ? 'page' : undefined"
+        :class="{ active: activeSection === key }" :aria-current="activeSection === key ? (ui.view === key ? 'page' : 'location') : undefined"
         @click="ui.go(key)"
       >
         <b aria-hidden="true">{{ icon }}</b>{{ label }}<ServerStatusDot :online="serverResponding" />
       </button>
-      <button class="more-button" type="button" aria-controls="extra-nav" :aria-expanded="more" @click="more = !more">
-        <b aria-hidden="true">{{ more ? '−' : '＋' }}</b>Ещё
-      </button>
     </nav>
-    <nav v-if="more" id="extra-nav" class="nav extra-nav" aria-label="Дополнительные разделы">
+    <nav class="nav extra-nav" aria-label="Инструменты и настройки">
+      <div class="nav-label">Инструменты</div>
       <button v-for="[key, label] in extra" :key="key" :data-tour="'nav-' + key" type="button" :class="{ active: ui.view === key }" @click="ui.go(key)">{{ label }}<ServerStatusDot :online="serverResponding" /></button>
       <button v-if="ui.role === 'director'" type="button" :class="{ active: ui.view === 'employees' }" data-tour="nav-employees" @click="ui.go('employees')">Сотрудники и роли<ServerStatusDot :online="serverResponding" /></button>
       <button v-if="['director', 'operations'].includes(ui.role)" type="button" :class="{ active: ui.view === 'channels' }" data-tour="nav-channels" @click="ui.go('channels')">Каналы связи<ServerStatusDot :online="serverResponding" /></button>
@@ -62,10 +54,10 @@ watch(() => ui.view, (view) => {
 .brand small { letter-spacing: normal; font-size: 11px; }
 .main-nav { margin-top: 14px; }
 .nav button { white-space: nowrap; }
-.more-button { margin-top: 8px; }
-.extra-nav { margin-top: 5px; padding-top: 6px; border-top: 1px solid #e4ebe6; }
-.extra-nav button, .manual-entry { font-size: 13px; padding-inline-start: 45px; }
-.manual-entry { display: block; padding-block: 9px; text-decoration: none; }
+.extra-nav { margin-top: 5px; padding-top: 6px; border-top: 1px solid var(--border); }
+.extra-nav button, .manual-entry { font-size: 13px; padding: 7px 13px; }
+.extra-nav .nav-label { padding-block-start: 7px; }
+.manual-entry { display: block; text-decoration: none; color: inherit; }
 @media(max-width: 750px) {
   .main-nav, .extra-nav { margin-top: 5px; }
   .extra-nav button, .manual-entry { padding-inline: 8px; white-space: nowrap; }

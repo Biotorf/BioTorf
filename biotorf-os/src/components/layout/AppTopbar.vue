@@ -3,6 +3,7 @@ import ProgrammerMode from '@/components/layout/ProgrammerMode.vue';
 import ServerStatusDot from '@/components/ui/ServerStatusDot.vue';
 import SessionCountdown from '@/components/auth/SessionCountdown.vue';
 import { computed } from 'vue';
+import { navigationGroup, navigationGroups } from '@/data/navigation';
 import { useUiStore } from '@/stores/ui';
 import MiniProfile from '@/components/auth/MiniProfile.vue';
 import ThemeToggle from '@/components/ui/ThemeToggle.vue';
@@ -14,20 +15,16 @@ defineProps({
 });
 const emit = defineEmits(['start-training']);
 const ui = useUiStore();
-const navigation = [
-  { name: 'Продажи', views: [['journey', 'Маршруты'], ['pipeline', 'Воронка'], ['orders', 'Заказы'], ['finance', 'Финансы']] },
-  { name: 'Операции', views: [['shipments', 'Поставки и отгрузки'], ['production', 'Производство'], ['warehouse', 'Склад'], ['products', 'Каталог']] },
-  { name: 'Задачи', views: [['tasks', 'Задачи'], ['calendar', 'Календарь'], ['automation', 'Автоматизация']] },
-];
-const section = computed(() => navigation.find((group) => group.views.some(([key]) => key === ui.view)));
+const sectionKey = computed(() => navigationGroup(ui.view));
+const section = computed(() => navigationGroups[sectionKey.value]);
 const searchable = computed(() => ['orders', 'pilots'].includes(ui.view));
 </script>
 
 <template>
   <header class="topbar">
-    <nav v-if="section" class="section-nav" :aria-label="section.name">
+    <nav v-if="section" class="section-nav" :aria-label="section.label">
       <a v-for="[key, label] in section.views" :key="key" :href="'#/' + key"
-         :aria-current="ui.view === key ? 'page' : undefined">{{ label }}<ServerStatusDot :online="serverResponding" /></a>
+         :data-tour="key !== sectionKey ? 'nav-' + key : undefined" :aria-current="ui.view === key ? 'page' : undefined">{{ label }}<ServerStatusDot :online="serverResponding" /></a>
     </nav>
     <label v-if="searchable" class="search">
       <span aria-hidden="true">⌕</span>
