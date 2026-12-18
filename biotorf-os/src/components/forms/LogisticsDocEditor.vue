@@ -319,6 +319,7 @@ function buildActHtml(actMeta) {
     : `<tr>${r.map((c, j) => `<td class="${j >= 2 ? 'num' : ''}">${typeof c === 'number' ? num(c) : escapeHtml(c)}</td>`).join('')}</tr>`
   ).join('');
   return `
+  <section class="document">
   <div class="org">${escapeHtml(actMeta.organization.shortName || actMeta.organization.legalName)}</div>
   <h1>${escapeHtml(actMeta.type)} № ${escapeHtml(actMeta.number)} от ${new Date(actMeta.date + 'T12:00:00').toLocaleDateString('ru-RU')}</h1>
   <div class="small">к документу ${isDispatch.value ? 'выгрузки (отгрузки)' : 'поставки'} № ${escapeHtml(form.number)} от ${new Date(form.date + 'T12:00:00').toLocaleDateString('ru-RU')}</div>
@@ -336,9 +337,10 @@ function buildActHtml(actMeta) {
   ${form.note ? `<p class="small"><b>Примечание:</b> ${escapeHtml(form.note)}</p>` : ''}
   <p class="small">Товар передан в соответствии с документом. Замечаний по количеству, качеству и комплектности: ☐ нет ☐ имеются (см. примечания).</p>
   <div class="sign">
-    <div><b>Передал:</b><div class="line"></div>${isDispatch.value ? 'Кладовщик ____________ / ' + escapeHtml(form.driver || '____________') : 'Представитель поставщика ____________'}</div>
+    <div><b>Передал:</b><div class="line"></div>${isDispatch.value ? 'Кладовщик ____________ / ФИО ____________________' : 'Представитель поставщика ____________'}</div>
     <div><b>Принял:</b><div class="line"></div>${isDispatch.value ? 'Представитель получателя ____________' : 'Материально ответственное лицо ____________'}</div>
-  </div>`;
+  </div>
+  </section>`;
 }
 
 async function createAct() {

@@ -71,6 +71,14 @@ export function printHtml(title, bodyHtml, printWindow) {
   .sign { display:flex; gap:60px; margin-top:44px; font-size:12px; }
   .sign > div { flex:1; }
   .line { border-bottom:1px solid #333; height:26px; margin-bottom:3px; }
+  .document { color: #171717; }
+  .document h1 { margin: 20px 0 12px; }
+  .document table th { background: #f0f0f0; }
+  .document :is(th, td) { border-color: #777; overflow-wrap: anywhere; }
+  .document .grid > div { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+  .document .payment-requisites th { width: 35%; }
+  thead { display: table-header-group; }
+  tr, .sign { break-inside: avoid; }
   .small { color:#6c8178; font-size:11px; }
 </style></head><body>${bodyHtml}
 <script>window.onload = () => { window.print(); };</script></body></html>`);
