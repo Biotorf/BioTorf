@@ -1622,6 +1622,47 @@ def initialize_inventory_valuation(body: dict, request: Request):
         raise HTTPException(422, str(exc)) from exc
 
 
+STOCK_RESET_ID = "warehouse-cleanup-2026"
+STOCK_RESET_COLLECTIONS = ("warehouse", "production", "shipments", "skus")
+
+
+def require_stock_reset_director(request):
+    if request.state.role != "director":
+        raise HTTPException(403, "Очистка склада доступна директору.")
+
+
+@app.get("/api/inventory/cleanup")
+def warehouse_cleanup_status(request: Request):
+    require_stock_reset_director(request)
+    with closing(store.connect()) as conn:
+        return {"available": not crm.get_record(conn, stock_migration.MARKERS, STOCK_RESET_ID)}
+
+
+@app.post("/api/inventory/cleanup")
+def warehouse_cleanup(body: dict, request: Request):
+    require_stock_reset_director(request)
+    if body.get("confirm") != "ОЧИСТИТЬ СКЛАД":
+        raise HTTPException(422, "Введите ОЧИСТИТЬ СКЛАД для подтверждения.")
+    with closing(store.connect()) as conn, crm.write_transaction(conn) as tx:
+        if crm.get_record(tx, stock_migration.MARKERS, STOCK_RESET_ID):
+            return {"ok": True}
+        if stock_migration._marker(tx):
+            tx.execute("DELETE FROM stock_balance_totals")
+            tx.execute("DELETE FROM stock_lot_mappings")
+            tx.execute("DELETE FROM stock_catalog_items WHERE catalog_item_id NOT IN (?,?)", ("PASTE", "POWDER"))
+        for coll in STOCK_RESET_COLLECTIONS:
+            crm._remember_deletions(tx, coll)
+            tx.execute("DELETE FROM crm_records WHERE coll=?", (coll,))
+        for coll in (inventory.EVENTS, inventory.BALANCES, inventory.SOURCE_POSTINGS, inventory.ORDER_STOCK,
+                     stock_costing.VALUES, "stockRecipeVersions"):
+            tx.execute("DELETE FROM crm_records WHERE coll=?", (coll,))
+        tx.execute("DELETE FROM logistics_docs")
+        crm._write(tx, stock_migration.MARKERS, {
+            "id": STOCK_RESET_ID, "appliedAt": crm._now(), "actor": request.state.user,
+        }, STOCK_RESET_ID)
+    return {"ok": True}
+
+
 @app.get("/api/inventory/movements")
 def inventory_movements(offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=150)):
     with closing(store.connect()) as conn:

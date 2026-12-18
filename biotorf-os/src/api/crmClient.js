@@ -25,6 +25,8 @@ async function req(path, options = {}) {
 }
 
 export const crmApi = {
+  warehouseCleanupStatus: () => req('/api/inventory/cleanup', { cache: 'no-store' }),
+  warehouseCleanup: (confirm) => req('/api/inventory/cleanup', { method: 'POST', body: JSON.stringify({ confirm }) }),
   online: () => checkApi(),
   getState: () => req('/api/crm/state', { cache: 'no-store' }),
   getOptions: () => req('/api/crm/options?includePermissions=true'),
