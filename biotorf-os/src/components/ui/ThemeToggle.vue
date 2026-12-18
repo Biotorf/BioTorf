@@ -1,52 +1,97 @@
 <script setup>
-import { onBeforeUnmount, onMounted, ref } from 'vue';
+import { Moon, Sun } from 'lucide-vue-next';
+import { onBeforeUnmount, onMounted, reactive } from 'vue';
 
-const accent = ref(document.documentElement.dataset.accent || 'green');
-const accents = { green: 'Зелёный', violet: 'Фиолетовый', blue: 'Синий', amber: 'Янтарный', rose: 'Розовый' };
-function setAccent() {
-  document.documentElement.dataset.accent = accent.value;
-  try { localStorage.setItem('biotorf.theme.accent', accent.value); } catch { /* Storage is optional. */ }
+defineProps({ full: Boolean });
+const settings = reactive({
+  mode: 'system', accent: 'green', corners: 'rounded', density: 'standard',
+  text: 'standard', stripes: 'standard', motion: 'system',
+});
+const defaults = { ...settings };
+const accents = [
+  ['green', 'Зелёный', '#25865f'], ['violet', 'Фиолетовый', '#7950bb'],
+  ['blue', 'Синий', '#3169b4'], ['amber', 'Янтарный', '#9c6400'], ['rose', 'Розовый', '#b34771'],
+];
+const fields = [
+  { key: 'corners', label: 'Углы', options: [['rounded', 'Скруглённые'], ['soft', 'Слегка скруглённые'], ['square', 'Прямые']] },
+  { key: 'density', label: 'Плотность', options: [['standard', 'Обычная'], ['compact', 'Компактная'], ['spacious', 'Свободная']] },
+  { key: 'text', label: 'Размер текста', options: [['standard', 'Обычный'], ['large', 'Крупный']] },
+  { key: 'stripes', label: 'Строки таблиц', options: [['standard', 'Обычные'], ['striped', 'Чередующийся фон']] },
+  { key: 'motion', label: 'Анимация', options: [['system', 'Как в системе'], ['reduced', 'Минимальная']] },
+];
+const view = reactive({ dark: false });
+function sync() {
+  const dataset = document.documentElement.dataset;
+  for (const key of Object.keys(defaults)) settings[key] = dataset[key] || defaults[key];
+  view.dark = dataset.theme === 'dark';
 }
-
-const dark = ref(document.documentElement.dataset.theme === 'dark');
-function update({ detail }) { dark.value = detail === 'dark'; }
-function toggle() {
-  window.dispatchEvent(new CustomEvent('biotorf:set-theme', { detail: dark.value ? 'light' : 'dark' }));
+function apply(patch) {
+  window.dispatchEvent(new CustomEvent('biotorf:set-appearance', { detail: patch }));
 }
-onMounted(() => window.addEventListener('biotorf:theme-changed', update));
-onBeforeUnmount(() => window.removeEventListener('biotorf:theme-changed', update));
+sync();
+onMounted(() => window.addEventListener('biotorf:appearance-changed', sync));
+onBeforeUnmount(() => window.removeEventListener('biotorf:appearance-changed', sync));
 </script>
 
 <template>
-  <div class="theme-settings">
-  <button type="button" class="btn slim theme-toggle" role="switch" aria-label="Тёмная тема" :aria-checked="dark"
-    :title="dark ? 'Включить светлую тему' : 'Включить тёмную тему'" data-tour="theme-switch" @click="toggle">
-    <svg v-if="dark" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true">
-      <path d="M20.6 15.1A9 9 0 0 1 8.9 3.4a9 9 0 1 0 11.7 11.7Z" stroke-linejoin="round" />
-    </svg>
-    <svg v-else viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" fill="none" aria-hidden="true">
-      <circle cx="12" cy="12" r="4" />
-      <path d="M12 2v2m0 16v2M2 12h2m16 0h2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42m0-14.14-1.42 1.42m-11.3 11.3-1.42 1.42" stroke-linecap="round" />
-    </svg>
-    <span>Тёмная тема</span>
-  </button>
-  <select v-if="dark" v-model="accent" class="select accent-select" aria-label="Акцент тёмной темы" @change="setAccent">
-    <option v-for="(label, value) in accents" :key="value" :value="value">{{ label }}</option>
-  </select>
+  <div v-if="full" class="appearance-editor">
+    <fieldset class="appearance-group">
+      <legend>Тема</legend>
+      <div class="theme-modes" data-tour="theme-switch">
+        <button v-for="[key, label] in [['light', 'Светлая'], ['dark', 'Тёмная'], ['system', 'Системная']]"
+          :key="key" class="btn slim" type="button" :aria-pressed="settings.mode === key" @click="apply({ mode: key })">{{ label }}</button>
+      </div>
+    </fieldset>
+    <fieldset class="appearance-group">
+      <legend>Цвет акцента</legend>
+      <div class="swatches">
+        <button v-for="[key, label, color] in accents" :key="key" type="button" class="swatch"
+          :title="label" :aria-label="label" :aria-pressed="settings.accent === key"
+          :style="{ '--swatch': color }" @click="apply({ accent: key })">
+          <span aria-hidden="true">{{ settings.accent === key ? '✓' : '' }}</span>
+        </button>
+      </div>
+    </fieldset>
+
+    <div class="appearance-options">
+      <label v-for="field in fields" :key="field.key" class="field">
+        <span>{{ field.label }}</span>
+        <select class="select" :value="settings[field.key]" @change="apply({ [field.key]: $event.target.value })">
+          <option v-for="[key, label] in field.options" :key="key" :value="key">{{ label }}</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="panel appearance-preview">
+      <div class="preview-head"><strong>Предпросмотр</strong><span class="btn primary slim">Открыть</span></div>
+      <table class="table" aria-label="Пример таблицы">
+        <thead><tr><th>Товар</th><th>Количество</th></tr></thead>
+        <tbody><tr><td>BioTorf Agro</td><td>10 шт.</td></tr><tr><td>BioTorf Home</td><td>24 шт.</td></tr></tbody>
+      </table>
+    </div>
+    <button class="btn slim ghost" type="button" @click="apply(defaults)">Сбросить внешний вид</button>
   </div>
+  <button v-else type="button" class="btn slim theme-toggle" role="switch" aria-label="Тёмная тема"
+    :aria-checked="view.dark" @click="apply({ mode: view.dark ? 'light' : 'dark' })">
+    <Moon v-if="view.dark" :size="18" aria-hidden="true" />
+    <Sun v-else :size="18" aria-hidden="true" />
+    Тёмная тема
+  </button>
 </template>
 
 <style scoped>
-.theme-settings { display: inline-flex; gap: 5px; align-items: center; flex-wrap: wrap; }
-.accent-select { width: auto; min-height: 38px; max-width: 130px; }
-
-.theme-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 38px; min-height: 38px; white-space: nowrap; }
-.theme-toggle[aria-checked="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-ink); }
-.theme-toggle svg { width: 18px; height: 18px; flex: none; }
-@media (max-width: 940px) {
-  .theme-toggle span { display: none; }
-}
-@media (max-width: 750px) {
-  .theme-toggle { min-width: 44px; min-height: 44px; }
-}
+.appearance-editor { display: grid; gap: 12px; }
+.appearance-editor > button { justify-self: start; }
+.appearance-group { margin: 0; padding: 0; min-width: 0; border: 0; }
+.appearance-group legend { margin-bottom: 5px; font-weight: 650; }
+.theme-modes, .swatches, .preview-head, .theme-toggle { display: flex; align-items: center; gap: 7px; }
+.theme-modes { flex-wrap: wrap; }
+.theme-modes button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-border); color: var(--accent-ink); }
+.swatch { display: grid; place-items: center; width: 42px; height: 42px; border: 1px solid var(--border); background: var(--panel); border-radius: 50%; }
+.swatch span { display: grid; place-items: center; width: 26px; height: 26px; background: var(--swatch); border-radius: 50%; color: white; font-weight: 750; }
+.swatch[aria-pressed="true"] { border-color: var(--accent-ink); box-shadow: inset 0 0 0 1px var(--accent-ink); }
+.appearance-options { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); }
+.appearance-preview { padding: 10px 12px; overflow-x: auto; }
+.preview-head { justify-content: space-between; margin-bottom: 5px; }
+.preview-head .btn { cursor: default; }
 </style>

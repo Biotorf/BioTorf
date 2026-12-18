@@ -62,11 +62,11 @@ function openNotification(item) {
     </button>
   </section>
 
-  <section :id="settingsId" ref="settingsPanel" class="workspace-popover" popover aria-label="Настройки">
+  <section :id="settingsId" ref="settingsPanel" class="workspace-popover settings-popover" popover aria-label="Настройки">
     <h2>Настройки</h2>
     <div class="appearance">
       <h3>Внешний вид</h3>
-      <ThemeToggle />
+      <ThemeToggle full />
     </div>
     <div class="settings-links">
       <button type="button" class="btn slim ghost" @click="ui.openMyProfile(); settingsPanel?.hidePopover()">Мой профиль</button>
@@ -86,6 +86,7 @@ function openNotification(item) {
 .workspace-popover ul { margin: 0 0 8px; padding: 0; list-style: none; }
 .notification-item { display: grid; width: 100%; gap: 2px; padding: 9px 5px; border: 0; border-bottom: 1px solid var(--border); background: transparent; color: var(--ink); text-align: start; }
 .notification-item:hover { background: var(--surface-hover); }
+.settings-popover { width: min(440px, calc(100vw - 28px)); }
 .appearance h3 { margin-bottom: 6px; }
 .settings-links { display: grid; gap: 6px; margin-top: 12px; }
 .settings-links button { text-align: start; }

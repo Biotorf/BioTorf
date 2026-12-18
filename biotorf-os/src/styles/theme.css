@@ -160,3 +160,70 @@ html[data-theme="dark"] :is(.k-call, .k-telegram, .av-call, .av-telegram) { back
 html[data-theme="dark"] :is(.k-whatsapp, .av-whatsapp) { background: var(--accent-soft); color: var(--accent-ink); }
 html[data-theme="dark"] .messenger .badge { background: var(--primary); color: var(--primary-ink); }
 html[data-theme="dark"] .messenger .mini-chip.selected { background: var(--primary); border-color: var(--primary); color: var(--primary-ink); }
+
+:root[data-theme="light"]:not([data-accent="green"]) {
+  --green: hsl(var(--theme-hue) 58% 34%);
+  --primary: var(--green);
+  --primary-hover: hsl(var(--theme-hue) 63% 28%);
+  --accent-ink: hsl(var(--theme-hue) 60% 30%);
+  --accent-soft: hsl(var(--theme-hue) 47% 93%);
+  --accent-border: hsl(var(--theme-hue) 33% 79%);
+  --focus-ring: hsl(var(--theme-hue) 61% 46%);
+}
+html[data-theme="light"]:not([data-accent="green"]) .btn.primary {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--primary-ink);
+}
+html[data-theme="light"]:not([data-accent="green"]) .btn.primary:not(:disabled):hover {
+  background: var(--primary-hover);
+  border-color: var(--primary-hover);
+}
+html[data-theme="light"]:not([data-accent="green"]) .sidebar .nav button.active {
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+html[data-theme="light"]:not([data-accent="green"]) :is(.input, .select, .textarea):focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+:root[data-corners="soft"] { --appearance-radius: 6px; --appearance-control-radius: 4px; }
+:root[data-corners="square"] { --appearance-radius: 0px; --appearance-control-radius: 0px; }
+html:is([data-corners="soft"], [data-corners="square"]) :is(
+  .panel, .stat, .card, .table-wrap, .modal, .hero-card, .deal-card, .kcard, .lane, .request,
+  .metric, .workspace-head, .operation-links a, .customer-tile, .customer-directory, .client-summary,
+  .client-hero, .profile-banner, .messenger, .chat-window, .comms-bubble, .bubble, .next-panel,
+  .workspace-popover, .inline-editor, .cal-cell, .balance-main
+) { border-radius: var(--appearance-radius) !important; }
+html:is([data-corners="soft"], [data-corners="square"]) :is(
+  .btn, .input, .select, .textarea, .search input, .nav button, .toolbar-icon, .chat-input, .notification-item
+) { border-radius: var(--appearance-control-radius) !important; }
+
+:root[data-density="compact"] { --row-padding: 7px; --panel-padding: 13px; --page-gap: 13px; }
+:root[data-density="spacious"] { --row-padding: 16px; --panel-padding: 24px; --page-gap: 24px; }
+html:is([data-density="compact"], [data-density="spacious"]) .table :is(th, td) { padding-block: var(--row-padding); }
+html:is([data-density="compact"], [data-density="spacious"]) .panel { padding-block: var(--panel-padding); }
+html:is([data-density="compact"], [data-density="spacious"]) .pagehead { margin-bottom: var(--page-gap); }
+html[data-stripes="striped"] .table tbody tr:nth-child(even):not(:hover) { background: var(--surface-soft); }
+
+html[data-text="large"] body { font-size: 16px; }
+html[data-text="large"] :is(.table, .input, .select, .textarea, .btn, .nav button) { font-size: 1rem; }
+html[data-text="large"] :is(.mini, .subtitle, .table th, .field label) { font-size: .875rem; }
+
+html[data-motion="reduced"] { scroll-behavior: auto !important; }
+html[data-motion="reduced"] *, html[data-motion="reduced"] *::before, html[data-motion="reduced"] *::after {
+  transition-duration: 0s !important;
+  animation-duration: .01ms !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  html[data-motion="system"] { scroll-behavior: auto !important; }
+  html[data-motion="system"] *, html[data-motion="system"] *::before, html[data-motion="system"] *::after {
+    transition-duration: 0s !important;
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+  }
+}
