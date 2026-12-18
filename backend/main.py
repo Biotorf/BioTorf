@@ -1402,6 +1402,15 @@ def prepare_logistics_document(conn, body: LogisticsIn, existing: dict | None = 
         order = crm.get_record(conn, "orders", shipment["orderId"]) if shipment.get("orderId") else None
         document["orderId"] = shipment.get("orderId")
         document["farmId"] = shipment.get("farmId") or (order or {}).get("farmId")
+    supplier = None
+    if body.kind == "supply" and document.get("farmId"):
+        supplier = crm.get_record(conn, "farms", document["farmId"])
+        if not supplier or str(supplier.get("type") or "").strip().casefold() != "поставщик":
+            raise ValueError("Выберите поставщика из справочника контрагентов.")
+        if not existing or existing.get("farmId") != supplier["id"]:
+            document["party"] = supplier.get("shortName") or supplier.get("name") or supplier.get("legalName")
+        else:
+            document["party"] = existing.get("party")
     if not body.issueAct:
         if existing:
             document["act"] = existing.get("act")
@@ -1431,10 +1440,19 @@ def prepare_logistics_document(conn, body: LogisticsIn, existing: dict | None = 
         if missing:
             raise ValueError("Заполните во вкладке «Реквизиты» клиента: " + ", ".join(missing) + ".")
     else:
-        supplier = (body.party or "").strip()
-        if not supplier:
+        supplier_name = (document.get("party") or "").strip()
+        if not supplier_name:
             raise ValueError("Укажите поставщика.")
-        counterparty = Requisites(legalName=supplier)
+        counterparty = Requisites(legalName=supplier_name)
+        if supplier:
+            counterparty = Requisites.model_validate({
+                key: str(supplier.get(key) or "").strip() for key in Requisites.model_fields
+            })
+            if not counterparty.legalName:
+                counterparty.legalName = supplier_name
+            previous_act = (existing or {}).get("act") or {}
+            if existing and existing.get("farmId") == supplier["id"] and previous_act.get("counterparty"):
+                counterparty = Requisites.model_validate(previous_act["counterparty"])
 
     number, date = (body.number or "").strip(), body.date
     if not number or not date:
@@ -1490,6 +1508,8 @@ def save_logistics_document(tx, body, doc_id, actor, existing=None):
             inventory.prepare_raw_receipt(tx, document)
         normalized = logistics.normalize_doc(document, doc_id)
         if active:
+            if (existing or {}).get("farmId") and normalized["farmId"] != existing["farmId"]:
+                raise inventory.InventoryConflict("Для изменения поставщика проведённой приёмки сначала сделайте сторно.")
             if normalized["status"] != "Принят":
                 raise inventory.InventoryConflict("Сначала сторнируйте приёмку в журнале склада.")
             for kind, posted in active.items():

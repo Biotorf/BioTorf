@@ -112,7 +112,7 @@ async function openEditor(doc = null, initialValues = undefined) {
 }
 
 function openAdditionalReceipt(doc) {
-  openEditor(null, { kind: 'supply', party: doc.party, base: `Дополнение к поступлению № ${doc.number}` });
+  openEditor(null, { kind: 'supply', farmId: doc.farmId, party: doc.party, base: `Дополнение к поступлению № ${doc.number}` });
 }
 
 function openShipmentDocument(shipment) {
@@ -260,6 +260,8 @@ function canPostDispatch(doc) {
         <p>{{ itemsSummary(doc, true) }}</p>
         <div class="actionbar">
           <button class="btn slim" @click="openEditor(doc)">Открыть документ</button>
+          <a v-if="doc.kind === 'supply' && doc.farmId" class="btn slim ghost"
+            :href="'#/crm?client=' + encodeURIComponent(doc.farmId)">Карточка поставщика</a>
           <span v-if="doc.kind === 'supply' && doc.status === 'Принят' && doc.receiptStatus" class="mini">{{ receiptLabels[doc.receiptStatus] }}</span>
           <ConductShipmentButton v-if="canPostDispatch(doc)" collection="logistics" :document-id="doc.id" :already-posted="Boolean(doc.stockEventId)" />
         </div>

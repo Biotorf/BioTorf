@@ -96,10 +96,15 @@ const orders = computed(() => db.orders.filter((order) => {
   label: [order.number || order.num || order.id, db.farmById(order.farmId)?.name].filter(Boolean).join(' · '),
 })));
 const warehouses = [FINISHED_WAREHOUSE];
-const suppliers = computed(() => [...new Set([
-  ...db.farms.filter((farm) => farm.type === SUPPLIER_TYPE && canSeeFarm(farm)).map((farm) => farm.name).filter(Boolean),
-  ...logisticsOptions('party', 'supply'),
-])]);
+const suppliers = computed(() => db.farms.filter((farm) => farm.type === SUPPLIER_TYPE && canSeeFarm(farm))
+  .map((farm) => ({ value: farm.id, label: [
+    farm.shortName || farm.name || farm.legalName, farm.taxId && 'ИНН ' + farm.taxId,
+  ].filter(Boolean).join(' · ') })));
+const linkedSupplier = computed(() => db.farmById(form.farmId));
+function chooseSupplier(id) {
+  const supplier = db.farmById(id);
+  form.party = supplier?.shortName || supplier?.name || supplier?.legalName || savedDoc.value?.party || '';
+}
 const vehicles = computed(() => logisticsOptions('vehicle'));
 const drivers = computed(() => logisticsOptions('driver'));
 const receiptProducts = computed(() => rawCatalog(db.skus).filter((sku) => !sku.archived));
@@ -242,7 +247,8 @@ function validatePayload(payload) {
   if (!payload.items.length) throw new Error('Добавьте хотя бы одну позицию.');
   const receipt = payload.kind === 'supply' && !receiptStockLocked.value;
   if (receipt && !payload.date) throw new Error('Укажите дату поступления.');
-  if (receipt && !payload.party) throw new Error('Укажите поставщика.');
+  if (receipt && !payload.farmId && isNew.value && !source?.party) throw new Error('Выберите поставщика из справочника.');
+  if (receipt && !payload.party && !payload.farmId) throw new Error('Укажите поставщика.');
   for (const [index, item] of payload.items.entries()) {
     if (!Number.isFinite(item.qty) || item.qty <= 0 || (item.price != null && (!Number.isFinite(item.price) || item.price < 0))) {
       throw new Error('Укажите положительное количество и неотрицательную цену каждой позиции.');
@@ -266,7 +272,7 @@ function validatePayload(payload) {
 
 async function persist(payload) {
   validatePayload(payload);
-  if (payload.shipmentId || payload.issueAct) await db.pushCrmState();
+  if (payload.shipmentId || payload.issueAct || (payload.kind === 'supply' && payload.farmId)) await db.pushCrmState();
   const document = isNew.value
     ? await db.addLogistics({ ...payload, clientId })
     : await db.updateLogistics(savedDoc.value.id, payload);
@@ -401,8 +407,19 @@ function exportCsv() {
           <input :id="fieldId('party')" v-model="form.party" class="input" placeholder="Имя получателя в документе">
         </div>
       </template>
-      <CrmSelectField v-else v-model="form.party" class="field" label="Поставщик" :options="suppliers"
-        list-key="suppliers" searchable required placeholder="Выберите поставщика" @busy-change="setListBusy('suppliers', $event)" />
+      <template v-else>
+        <CrmSelectField v-model="form.farmId" class="field" label="Поставщик" :options="suppliers"
+          :disabled="receiptStockLocked && Boolean(savedDoc?.farmId)" searchable
+          :required="isNew && !source?.party" placeholder="Найти компанию или ИНН"
+          :create-collection="canEditCollection('farms') ? 'farms' : ''" :create-initial="{ type: SUPPLIER_TYPE }"
+          @busy-change="setListBusy('suppliers', $event)" @change="chooseSupplier" />
+        <div v-if="linkedSupplier" class="field">
+          <a :href="'#/crm?client=' + encodeURIComponent(linkedSupplier.id)" target="_blank" rel="noopener">Открыть карточку поставщика</a>
+        </div>
+        <div v-else-if="form.party" class="field">
+          <span>Поставщик в исходном документе</span><strong>{{ form.party }}</strong>
+        </div>
+      </template>
       <CrmSelectField v-if="isDispatch" v-model="form.warehouse" class="field" :label="label('warehouse')" :options="warehouses"
         placeholder="Выберите склад" />
       <div v-else class="field">

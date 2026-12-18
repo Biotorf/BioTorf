@@ -30,6 +30,31 @@ class RawReceiptTest(unittest.TestCase):
             return main.save_logistics_document(tx, document, "SUP-1", "test",
                                                 logistics.get_doc(tx, "SUP-1"))
 
+    def test_receipt_uses_supplier_card_and_preserves_issued_requisites(self):
+        profile = {"legalName": "ОсОО BioTorf", "shortName": "BioTorf", "country": "Кыргызстан",
+                   "taxId": "123", "legalAddress": "Бишкек"}
+        crm.upsert(self.conn, main.ORGANIZATION_COLLECTION, profile, main.ORGANIZATION_ID)
+        supplier = {"name": "Поставка", "legalName": "ОсОО Поставка", "taxId": "456",
+                    "legalAddress": "Ош", "type": "Поставщик"}
+        crm.upsert(self.conn, "farms", supplier, "VENDOR")
+        body = main.LogisticsIn(kind="supply", number="П-2", date="2026-11-27", farmId="VENDOR",
+                                issueAct=True, status="Принят", items=[
+                                    {"skuId": "BOTTLE", "qty": 2, "unit": "pcs", "lot": "L", "price": 5},
+                                ])
+        with crm.write_transaction(self.conn) as tx:
+            saved = main.save_logistics_document(tx, body, "SUPPLIER", "test")
+        self.assertEqual((saved["farmId"], saved["party"]), ("VENDOR", "Поставка"))
+        self.assertEqual(saved["act"]["counterparty"]["taxId"], "456")
+        crm.upsert(self.conn, "farms", {**supplier, "taxId": "789"}, "VENDOR")
+        with crm.write_transaction(self.conn) as tx:
+            retry = main.save_logistics_document(tx, body, "SUPPLIER", "test",
+                                                 logistics.get_doc(tx, "SUPPLIER"))
+        self.assertEqual(retry["act"]["counterparty"]["taxId"], "456")
+        self.assertEqual(len(inventory.get_state(self.conn)["events"]), 1)
+        crm.upsert(self.conn, "farms", {"name": "Покупатель", "type": "Клиент"}, "BUYER")
+        with self.assertRaisesRegex(ValueError, "Выберите поставщика"):
+            main.prepare_logistics_document(self.conn, body.model_copy(update={"farmId": "BUYER"}))
+
     def test_mixed_raw_receipt_is_exact_and_repeat_save_has_no_effect(self):
         items = [{"skuId": "PASTE", "lot": "LOT-1", "qty": 1.2345, "price": 5, "unit": "kg", "qcStatus": "Пройден"},
                  {"skuId": "BOTTLE", "lot": "LOT-2", "qty": 12, "price": 2, "unit": "pcs"}]

@@ -106,7 +106,7 @@ def normalize_doc(body: dict, doc_id: str) -> dict:
         "date": str(body.get("date") or _now()[:10]),
         "status": str(body.get("status") or "Черновик"),
         "party": str(body.get("party") or ""),          # поставщик / получатель
-        "farmId": body.get("farmId") or None,           # привязка к хозяйству (для отгрузок)
+        "farmId": body.get("farmId") or None,           # карточка покупателя или поставщика
         "shipmentId": body.get("shipmentId") or None,
         "orderId": body.get("orderId") or None,         # привязка к заказу
         "warehouse": str(body.get("warehouse") or ""),
