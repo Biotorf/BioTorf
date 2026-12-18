@@ -73,7 +73,8 @@ def _peer_identity(tx, peer_key: str) -> dict:
         "contactName": message.get("contact") or "",
         "phone": phone,
         "telegram": handle if kind == "telegram" else "",
-        "source": {"call": "Телефон", "telegram": "Telegram", "whatsapp": "WhatsApp"}.get(kind, kind),
+        "email": crm.email_identity(handle) if kind == "email" else "",
+        "source": {"call": "Телефон", "telegram": "Telegram", "whatsapp": "WhatsApp", "email": "Email"}.get(kind, kind),
     }
 
 
@@ -85,7 +86,8 @@ def _matching_clients(tx, identity: dict, extra_phone: str = "") -> list[dict]:
     phones = {_phone_identity(phone) for phone in (identity["phone"], extra_phone)}
     phones = {phone for phone in phones if len(phone) >= 7}
     telegram = identity["telegram"].strip().lstrip("@").casefold()
-    if not phones and not telegram:
+    email_clients = crm.email_client_ids(tx, identity.get("email"))
+    if not phones and not telegram and not email_clients:
         return []
 
     def matches(record):
@@ -99,7 +101,7 @@ def _matching_clients(tx, identity: dict, extra_phone: str = "") -> list[dict]:
     return [
         {"id": row["id"], "name": row.get("name") or row["id"]}
         for row in crm.list_records(tx, "farms")
-        if row["id"] in contact_clients or matches(row)
+        if row["id"] in email_clients or row["id"] in contact_clients or matches(row)
     ]
 
 
@@ -173,22 +175,22 @@ def save_client(peer_key: str, body: dict, login: str, role: str) -> dict:
             matches = _matching_clients(tx, identity, phone)
             if matches:
                 raise InboxError(409, {
-                    "message": "Клиент с таким телефоном или Telegram уже есть. Выберите существующую карточку",
+                    "message": "Клиент с таким адресом Email, телефоном или Telegram уже есть. Выберите существующую карточку",
                     "matches": matches,
                 })
             client_id = crm.next_record_id(tx, "farms")
             client = crm._write(tx, "farms", {
                 "id": client_id, "name": name, "type": body["type"].strip(), "phone": phone,
                 "region": body.get("region", "").strip(),
-                "telegram": identity["telegram"], "source": identity["source"],
+                "telegram": identity["telegram"], "email": identity["email"], "source": identity["source"],
                 "status": "Активный", "owner": owner,
             }, client_id)
             contact_name = body["contactName"].strip()
-            if contact_name or phone or identity["telegram"]:
+            if contact_name or phone or identity["telegram"] or identity["email"]:
                 contact_id = f"CT-{uuid4().hex[:12]}"
                 crm._write(tx, "contacts", {
                     "id": contact_id, "farmId": client_id, "name": contact_name or name,
-                    "phone": phone, "telegram": identity["telegram"], "primary": True,
+                    "phone": phone, "telegram": identity["telegram"], "email": identity["email"], "primary": True,
                 }, contact_id)
         farm_id = client["id"]
         tx.execute(
@@ -262,14 +264,26 @@ def create_lead(peer_key: str, revision: str | None, login: str, role: str) -> d
             raise InboxError(422, "Для создания лида требуется входящее обращение")
         message = store.to_dict(row)
         name = message["contact"] or message["handle"] or message["phone"] or "Входящее обращение"
+        email = crm.email_identity(message.get("handle")) if message["kind"] == "email" else ""
+        if message["kind"] == "email":
+            subject = (message.get("payload") or {}).get("subject")
+            if not isinstance(subject, str) or not subject.strip():
+                first_line = (message.get("text") or "").split("\n", 1)[0].strip()
+                subject = first_line.partition(":")[2] if first_line.casefold().startswith("тема:") else ""
+            name = subject.strip()[:200] or name
+        farm_id, _, _ = _current_links(tx, peer_key, current)
+        if not farm_id and email:
+            matches = crm.email_client_ids(tx, email)
+            if len(matches) == 1:
+                farm_id = next(iter(matches))
         employee = tx.execute("SELECT name FROM users WHERE login=?", (current["assignee"] or login,)).fetchone()
         lead_id = f"L-{uuid4().hex[:12]}"
         lead = {
-            "id": lead_id, "name": name, "contactName": message["contact"] or name,
+            "id": lead_id, "name": name, "contactName": message["contact"] or email or name,
             "phone": message["phone"] or "", "telegram": message["handle"] if message["kind"] == "telegram" else "",
-            "farmId": message["farmId"] or "", "owner": employee["name"] if employee else login,
+            "farmId": farm_id or "", "email": email, "owner": employee["name"] if employee else login,
             "status": "Новый лид", "source": {
-                "call": "Телефон", "telegram": "Telegram", "whatsapp": "WhatsApp",
+                "call": "Телефон", "telegram": "Telegram", "whatsapp": "WhatsApp", "email": "Email",
             }.get(message["kind"], message["kind"]),
             "notes": message["text"] or message["note"] or "", "commsPeerKey": peer_key,
             "date": datetime.now(timezone.utc).date().isoformat(),

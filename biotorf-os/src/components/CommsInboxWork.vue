@@ -44,6 +44,8 @@ const clientOptions = computed(() => {
   return options.filter((row) => row.id === clientDraft.value?.clientId ||
     !query || [row.name, row.phone, row.id].some((value) => String(value || '').toLowerCase().includes(query)));
 });
+const openSales = computed(() => props.chat.farmId ? db.journeys.filter((row) =>
+  row.farmId === props.chat.farmId && !['Завершено', 'Отменён', 'Отказ'].includes(row.stage)) : []);
 const defaultAssignee = computed(() => clientDraft.value?.assignee || work.value.assignee || props.staff.login);
 
 function localDate(iso) {
@@ -73,7 +75,7 @@ async function openClientForm() {
       revision: data.revision,
       source: data.source,
       clientId: linkedClient.value?.id || (clientMatches.value.length === 1 ? clientMatches.value[0].id : ''),
-      name: data.name || '', type: '', region: '', phone: data.phone || '', contactName: data.contactName || '',
+      name: data.name || '', type: '', region: '', phone: data.phone || '', email: data.email || '', contactName: data.contactName || '',
       assignee: work.value.assignee || props.staff.login || '',
     };
   } catch (err) { error.value = err.message; }
@@ -84,7 +86,7 @@ async function saveClient() {
   busy.value = true;
   error.value = '';
   try {
-    const { source, ...fields } = clientDraft.value;
+    const { source, email, ...fields } = clientDraft.value;
     const result = await commsApi.saveClient(props.chat.key, {
       ...fields, clientId: clientMode.value === 'existing' ? fields.clientId : null,
     });
@@ -147,6 +149,11 @@ async function createLead() {
               @click="createLead">Создать лид</button>
       <button v-if="editable && !editing && !clientDraft" type="button" class="btn slim ghost" @click="startEdit">Ведение диалога</button>
     </div>
+    <details v-if="openSales.length">
+      <summary>Открытые продажи клиента ({{ openSales.length }})</summary>
+      <button v-for="sale in openSales" :key="sale.id" type="button" class="btn slim ghost"
+        @click="ui.openJourney(sale.id)">{{ db.leadById(sale.leadId)?.name || sale.stage }}</button>
+    </details>
     <form v-if="clientDraft" class="client-capture" @submit.prevent="saveClient">
       <header>
         <strong>Клиент из диалога</strong>
@@ -169,6 +176,7 @@ async function createLead() {
           <CrmSelectField v-model="clientDraft.region" label="Регион" :options="db.optionsFor('regions', 'farms', 'region')" list-key="regions" />
           <label>Контактное лицо<input v-model="clientDraft.contactName" class="input" maxlength="200" /></label>
           <label>Телефон<input v-model="clientDraft.phone" type="tel" class="input" maxlength="60" /></label>
+          <label v-if="clientDraft.email">Email<input :value="clientDraft.email" class="input" readonly /></label>
         </template>
         <template v-else>
           <label v-if="!linkedClient">Найти клиента<input v-model="clientQuery" type="search" class="input" placeholder="Имя, компания, телефон" /></label>

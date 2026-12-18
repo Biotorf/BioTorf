@@ -362,11 +362,12 @@ function mergeMessages(previous = [], latest = []) {
 }
 
 async function refreshChats() {
+  const peer = new URLSearchParams(location.hash.split("?")[1]).get("peer");
   loadingChats.value = true;
   const wasOnline = online.value;
   online.value = await checkApi({ force: true });
   if (!mounted) return;
-  if (online.value) await Promise.all([loadSettings(), loadChats()]);
+  if (online.value) await Promise.all([loadSettings(), loadChats(false, peer)]);
   else {
     if (wasOnline) capabilities.value = null;
     await loadChats();

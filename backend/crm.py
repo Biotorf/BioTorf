@@ -626,6 +626,29 @@ def _digits(s):
     return _re.sub(r"\D", "", s or "")
 
 
+def email_identity(value) -> str:
+    from email.utils import parseaddr
+
+    if not isinstance(value, str) or not value.strip() or "\n" in value or "\r" in value:
+        return ""
+    address = parseaddr(value.strip())[1].casefold()
+    local, separator, domain = address.partition("@")
+    if not separator or not local or "." not in domain or any(ch.isspace() for ch in address):
+        return ""
+    return address
+
+
+def email_client_ids(conn, address) -> set[str]:
+    email = email_identity(address)
+    if not email:
+        return set()
+    farms = list_records(conn, "farms")
+    ids = {row["id"] for row in farms}
+    direct = {row["id"] for row in farms if email_identity(row.get("email")) == email}
+    return direct | {row["farmId"] for row in list_records(conn, "contacts")
+                     if row.get("farmId") in ids and email_identity(row.get("email")) == email}
+
+
 def auto_link_tg(conn, handle: str | None, phone: str | None) -> str | None:
     """Привязка входящего Telegram/WhatsApp-сообщения к хозяйству по данным
     реестра CRM (farms + contacts), а не только по snapshot farms.json.

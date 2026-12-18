@@ -1248,7 +1248,15 @@ async def webhook_channel(kind: str, request: Request,
         "payload": body.get("payload"),
     }
     item["id"] = new_id()
-    item["farmId"] = auto_link(item.get("phone")) or crm_contact_match(None, item.get("phone"))
+    if kind == "email":
+        address = crm.email_identity(item.get("handle"))
+        if address:
+            item["handle"] = address
+        with closing(store.connect()) as conn:
+            matches = crm.email_client_ids(conn, address)
+        item["farmId"] = next(iter(matches)) if len(matches) == 1 else None
+    else:
+        item["farmId"] = auto_link(item.get("phone")) or crm_contact_match(None, item.get("phone"))
     saved = store.insert(item)
     record_comm_history(saved)
     return {"ok": True, "id": saved["id"]}

@@ -598,6 +598,8 @@ function skuChanged(line) {
               <li v-for="plan in plans" :key="plan.id"><a :href="'#/registry?table=production&id=' + encodeURIComponent(plan.id)">План производства · {{ plan.product }}</a></li>
             </ul>
           </details>
+          <a v-if="lead?.commsPeerKey" class="btn slim ghost"
+            :href="'#/comms?peer=' + encodeURIComponent(lead.commsPeerKey)">Открыть исходный диалог</a>
           <p v-if="lead?.notes" class="sale-note"><strong>Заметка при создании</strong><br>{{ lead.notes }}</p>
           <form v-if="canWork" class="support-item" @submit.prevent="addNote">
             <label class="field">Новая заметка<textarea v-model.trim="note" class="textarea" rows="2" required /></label>
