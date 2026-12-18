@@ -25,10 +25,7 @@ export const stockUnit = (product) => ['l', 'л'].includes(product?.unit) ? 'л'
   !['pcs', 'шт', 'шт.'].includes(product?.unit) && product?.stockType === 'raw'
 ) ? 'кг' : 'шт.';
 
-export const rawCatalog = (items) => [
-  ...(items.some((item) => item.id === PASTE.id) ? [] : [PASTE]),
-  ...items.filter((item) => isRaw(item) && !item.archived),
-];
+export const rawCatalog = (items) => items.filter((item) => isRaw(item) && !item.archived);
 
 export function balanceWarehouseType(row) {
   if (Object.hasOwn(row, 'warehouseType')) return row.warehouseType;

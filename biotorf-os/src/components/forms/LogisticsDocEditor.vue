@@ -107,7 +107,8 @@ const products = computed(() => (isDispatch.value ? db.skus.filter(isFinished) :
   value: sku.id,
   label: sku.name || sku.id,
 })));
-const findReceiptProduct = (id) => receiptProducts.value.find((sku) => String(sku.id) === String(id));
+const findReceiptProduct = (id) => receiptProducts.value.find((sku) => String(sku.id) === String(id))
+  || (id === PASTE.id ? PASTE : undefined);
 const itemMaterial = (item) => isDispatch.value || receiptStockLocked.value
   ? item.material || ''
   : item.skuId === PASTE.id ? 'paste' : '';
@@ -290,16 +291,6 @@ async function save(closeAfter = true) {
 }
 
 function isRawMaterial(item) { return ['powder', 'paste'].includes(itemMaterial(item)); }
-
-function addPasteRow() {
-  const material = emptyItem();
-  material.skuId = PASTE.id;
-  material.lot = '';
-  onSku(material, PASTE.id);
-  const first = form.items[0];
-  if (form.items.length === 1 && !first.skuId && !first.name) form.items.splice(0, 1, material);
-  else form.items.push(material);
-}
 
 // ── Акт приёма-передачи под документ ────────────────────────────────
 function actRows() {
@@ -503,7 +494,6 @@ function exportCsv() {
     </fieldset>
     <div class="actionbar" style="margin-bottom:14px">
       <button v-if="canWrite && !receiptStockLocked" class="btn slim" :disabled="saving" @click="addRow">＋ Строка</button>
-      <button v-if="canWrite && !isDispatch && !receiptStockLocked" class="btn slim" :disabled="saving" @click="addPasteRow">＋ Партия пасты</button>
       <button class="btn slim ghost" @click="exportXls">⬇ Скачать .xls</button>
       <button class="btn slim ghost" @click="exportCsv">⬇ Скачать .csv</button>
     </div>

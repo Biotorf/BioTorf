@@ -1590,8 +1590,6 @@ def conduct_dispatch(collection: str, doc_id: str, request: Request):
 def catalog_items(type: str = Query(pattern="^(RAW|FINISHED)$")):
     with closing(store.connect()) as conn:
         rows = crm.list_records(conn, "skus")
-        if type == stock_catalog.RAW and not any(row["id"] == "PASTE" for row in rows):
-            rows.append(stock_catalog.catalog_item(conn, "PASTE"))
     return {"items": [{**row, "type": type, "unit": stock_catalog.item_unit(row)}
                       for row in rows if stock_catalog.item_type(row) == type and not row.get("archived")]}
 
