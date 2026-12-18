@@ -21,6 +21,25 @@ const draft = ref(null);
 const busy = ref(false);
 const error = ref('');
 const progress = ref({});
+const requirements = ref(null);
+const selected = ref([]);
+async function calculate() {
+  error.value = '';
+  busy.value = true;
+  try {
+    await db.pushCrmState();
+    requirements.value = await crmApi.materialRequirements();
+    selected.value = requirements.value.items.filter((row) => Number(row.shortage) > 0).map((row) => row.skuId);
+  } catch (cause) {
+    error.value = cause.message;
+  } finally { busy.value = false; }
+}
+function useShortages() {
+  const items = requirements.value.items.filter((row) => selected.value.includes(row.skuId));
+  if (!items.length) return;
+  edit();
+  draft.value.items = items.map((row) => ({ ...blank(), skuId: row.skuId, qty: row.shortage }));
+}
 let lineKey = 0;
 const blank = () => ({ key: ++lineKey, skuId: '', qty: '', price: '' });
 function edit(order) {
@@ -65,6 +84,27 @@ async function received(order, openReceipt = false) {
     <summary>Заказы поставщикам ({{ orders.length }})</summary>
     <p v-if="error" class="danger-text" role="alert">{{ error }}</p>
     <button v-if="canEdit('shipments') && !draft" type="button" class="btn slim" :disabled="busy" @click="edit()">Новая закупка</button>
+    <button v-if="canEdit('shipments')" type="button" class="btn slim" :disabled="busy || Boolean(draft)"
+      @click="calculate">Рассчитать потребность в сырье</button>
+    <div v-if="requirements && !draft" class="purchase-order">
+      <p v-if="!requirements.items.length">Нет производственных планов, по которым можно рассчитать сырьё.</p>
+      <table v-else class="table">
+        <thead><tr><th>В закупку</th><th>Сырьё</th><th>Нужно</th><th>На складе</th><th>Ожидается</th><th>Дефицит</th></tr></thead>
+        <tbody>
+          <tr v-for="row in requirements.items" :key="row.skuId">
+            <td><input v-model="selected" type="checkbox" :value="row.skuId" :disabled="Number(row.shortage) <= 0"
+              :aria-label="'Выбрать ' + row.name" /></td>
+            <th scope="row">{{ row.name }} · {{ row.unit }}</th>
+            <td>{{ row.required }}</td><td>{{ row.available }}</td><td>{{ row.incoming }}</td><td>{{ row.shortage }}</td>
+          </tr>
+        </tbody>
+      </table>
+      <details v-if="requirements.skipped.length">
+        <summary>Планы, требующие уточнения ({{ requirements.skipped.length }})</summary>
+        <ul><li v-for="plan in requirements.skipped" :key="plan.id">{{ plan.name }}. {{ plan.reason }}</li></ul>
+      </details>
+      <button v-if="selected.length" type="button" class="btn slim primary" @click="useShortages">Заполнить черновик закупки</button>
+    </div>
     <form v-if="draft" class="purchase-form" @submit.prevent="save">
       <div class="formgrid">
         <label class="field">Номер<input v-model.trim="draft.number" class="input" required /></label>

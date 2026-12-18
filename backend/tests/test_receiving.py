@@ -31,6 +31,31 @@ class RawReceiptTest(unittest.TestCase):
             return main.save_logistics_document(tx, document, "SUP-1", "test",
                                                 logistics.get_doc(tx, "SUP-1"))
 
+    def test_requirement_totals_subtract_free_stock_and_only_unreceived_purchase(self):
+        crm.upsert(self.conn, "skus", {"id": "HOME", "recipeVersion": "1",
+                   "components": [{"sku": "PASTE", "qty": "0.5"}, {"sku": "BOTTLE", "qty": "1"}]}, merge=True)
+        for key, qty in (("PLAN-1", 4), ("PLAN-2", 6)):
+            crm.upsert(self.conn, "production", {"id": key, "sku": "HOME", "status": "План", "qty": qty})
+        crm.upsert(self.conn, "production", {"id": "SKIP", "sku": "HOME", "status": "План"})
+        crm.upsert(self.conn, "production", {"id": "CANCEL", "sku": "HOME", "status": "Отменена", "qty": 10})
+        crm.upsert(self.conn, "farms", {"type": "Поставщик", "name": "Поставка"}, "VENDOR")
+        for key, status in (("PO", "Заказан"), ("DRAFT", "Черновик")):
+            crm.upsert(self.conn, "purchaseOrders", {"id": key, "farmId": "VENDOR",
+                       "number": key, "status": status, "items": [{"skuId": "BOTTLE", "qty": 6, "price": 5}]})
+        self.save([{"skuId": "PASTE", "lot": "PASTE", "qty": 2, "unit": "kg",
+                    "qcStatus": "Пройден", "price": 2}])
+        receipt = main.LogisticsIn(kind="supply", number="B", purchaseOrderId="PO", date="2026-11-27",
+                                   status="Принят", items=[{"skuId": "BOTTLE", "lot": "B",
+                                                          "qty": 2, "unit": "pcs", "price": 5}])
+        with crm.write_transaction(self.conn) as tx:
+            main.save_logistics_document(tx, receipt, "B", "test")
+        report = purchases.material_requirements(self.conn)
+        rows = {line["skuId"]: line for line in report["items"]}
+        self.assertEqual([rows["BOTTLE"][key] for key in ("required", "available", "incoming", "shortage")],
+                         ["10", "2", "4", "4"])
+        self.assertEqual(rows["PASTE"]["shortage"], "3")
+        self.assertEqual([plan["id"] for plan in report["skipped"]], ["SKIP"])
+
     def test_purchase_receipt_tracks_partial_acceptance_and_storno(self):
         crm.upsert(self.conn, "farms", {"type": "Поставщик", "name": "Поставка"}, "VENDOR")
         order = crm.upsert(self.conn, "purchaseOrders", {

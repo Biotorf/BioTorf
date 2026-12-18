@@ -73,3 +73,41 @@ def validate_receipt(tx, purchase, document):
         received[sku] = received.get(sku, Decimal(0)) + Decimal(str(row["qty"]))
         if received[sku] > allowed[sku]:
             raise ValueError(f"Количество «{row['name']}» превышает остаток к приёмке по закупке.")
+
+
+def material_requirements(tx):
+    """Combine the recipe quantities for open production plans with raw stock and inbound orders."""
+    import manufacturing
+
+    demand = {}
+    skipped = []
+    for plan in crm.list_records(tx, "production"):
+        if plan.get("status") not in {"План", "В работе"}:
+            continue
+        try:
+            report = manufacturing.preview(tx, {"sku": plan.get("sku"), "actualQty": plan.get("qty")})
+        except ValueError as exc:
+            skipped.append({"id": plan["id"], "name": plan.get("product") or plan.get("sku") or "Партия",
+                            "reason": str(exc)})
+            continue
+        for line in report["components"]:
+            row = demand.setdefault(line["sku"], {"skuId": line["sku"], "name": line["name"], "unit": line["unit"],
+                                                  "required": Decimal(0), "available": Decimal(0), "incoming": Decimal(0)})
+            row["required"] += Decimal(line["required"])
+            row["available"] = Decimal(line["available"])
+
+    for purchase in crm.list_records(tx, "purchaseOrders"):
+        if purchase.get("status") != "Заказан":
+            continue
+        received = received_quantities(tx, purchase["id"])
+        for line in purchase["items"]:
+            sku = line["skuId"]
+            if sku in demand:
+                demand[sku]["incoming"] += max(Decimal(0), Decimal(line["qty"]) - received.get(sku, Decimal(0)))
+
+    rows = []
+    for row in sorted(demand.values(), key=lambda row: (row["name"].casefold(), row["skuId"])):
+        row["shortage"] = max(Decimal(0), row["required"] - row["available"] - row["incoming"])
+        rows.append({key: inventory._decimal(value) if isinstance(value, Decimal) else value
+                     for key, value in row.items()})
+    return {"items": rows, "skipped": skipped}

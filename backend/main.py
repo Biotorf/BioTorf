@@ -1832,6 +1832,15 @@ def automation_rule_update(rule_id: str, body: AutomationRuleUpdate, request: Re
         return crm_automation.state(conn, True)
 
 
+@app.get("/api/purchases/requirements")
+def purchase_requirements(request: Request):
+    import purchases
+    if not auth.can_write(request.state.role, "shipments") and not auth.can_write_crm_collection(request.state.role, "production"):
+        raise HTTPException(403, "Недостаточно прав для расчёта потребности в сырье.")
+    with closing(store.connect()) as conn, stock_migration.read_snapshot(conn) as tx:
+        return purchases.material_requirements(tx)
+
+
 @app.get("/api/purchases/{purchase_id}/received")
 def purchase_received(purchase_id: str):
     import purchases
