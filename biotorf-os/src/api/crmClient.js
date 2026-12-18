@@ -4,13 +4,13 @@
 //   • бэкенда нет    — фронтенд остаётся на localStorage (демо-режим v0.9).
 import { COMMS_API_URL, checkApi } from './commsClient';
 
-async function req(path, { binary = false, ...options } = {}) {
+async function req(path, { binary = false, timeout = 8000, ...options } = {}) {
   const { authHeaders, authToken, rejectSession } = await import('./authClient');
   const token = authToken();
   const resp = await fetch(COMMS_API_URL + path, {
     ...options,
     headers: { ...(options.body instanceof FormData ? {} : { 'Content-Type': 'application/json' }), ...authHeaders(), ...(options.headers || {}) },
-    signal: AbortSignal.timeout(8000),
+    signal: AbortSignal.timeout(timeout),
   });
   if (!resp.ok) {
     rejectSession(resp.status, token);
@@ -67,9 +67,11 @@ export const employeeMessagesApi = {
     const body = new FormData();
     body.append('file', file, file.name || 'voice');
     body.append('kind', kind);
-    return req(employeeThread(peer) + '/attachment', { method: 'POST', body });
+    return req(employeeThread(peer) + '/attachment', { method: 'POST', body, timeout: 60000 });
   },
   unread: () => req(employeeMessagesPath + '/unread', { cache: 'no-store' }),
+  edit: (id, text) => req(employeeMessagesPath + '/messages/' + encodeURIComponent(id), { method: 'PATCH', body: JSON.stringify({ text }) }),
+  remove: (id) => req(employeeMessagesPath + '/messages/' + encodeURIComponent(id), { method: 'DELETE' }),
   thread: (peer, older) => req(employeeThread(peer) +
     (older ? '?' + new URLSearchParams({ before: older.createdAt, before_id: older.id }) : ''), { cache: 'no-store' }),
   send: (peer, text) => req(employeeThread(peer), { method: 'POST', body: JSON.stringify({ text }) }),

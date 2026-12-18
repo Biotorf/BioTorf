@@ -1,6 +1,6 @@
 <script setup>
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import { ArrowLeft, Camera, Check, CheckCheck, CircleUserRound, MessageCircle, Mic, Search, Send, Square, X } from 'lucide-vue-next';
+import { ArrowLeft, Camera, Check, CheckCheck, CircleUserRound, MessageCircle, Mic, Pencil, Search, Send, Square, Trash2, Video, X } from 'lucide-vue-next';
 import EmployeeAttachment from './EmployeeAttachment.vue';
 import { employeeMessagesApi } from '@/api/crmClient';
 import { useUiStore } from '@/stores/ui';
@@ -36,10 +36,87 @@ const chatTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-
 const chatDay = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' });
 const allMessages = computed(() => [...earlier.value, ...history.value]);
 const dayLabel = (stamp) => chatDay.format(new Date(stamp));
-const preview = (item) => item.attachment === 'photo' ? 'Фото' : item.attachment === 'voice'
-  ? 'Голосовое сообщение' : item.preview || item.position || 'Начать переписку';
+const attachmentNames = { photo: 'Фото', voice: 'Голосовое сообщение', video: 'Видео' };
+const preview = (item) => attachmentNames[item.attachment] || item.preview || item.position || 'Начать переписку';
 
 const photoInput = ref(null);
+const videoInput = ref(null);
+const refreshingError = ref('');
+const directoryError = ref('');
+const editingId = ref('');
+const editText = ref('');
+const secondsRecorded = ref(0);
+const levels = ref(Array(14).fill(0));
+let meterTimer;
+let audioContext;
+
+function startMeter(input) {
+  secondsRecorded.value = 0;
+  levels.value = Array(14).fill(0);
+  const started = Date.now();
+  let analyser;
+  let samples;
+  try {
+    audioContext = new AudioContext();
+    analyser = audioContext.createAnalyser();
+    analyser.fftSize = 512;
+    audioContext.createMediaStreamSource(input).connect(analyser);
+    samples = new Uint8Array(analyser.fftSize);
+  } catch { /* The timer remains available when Web Audio is unavailable. */ }
+  meterTimer = setInterval(() => {
+    secondsRecorded.value = Math.floor((Date.now() - started) / 1000);
+    if (!analyser) return;
+    analyser.getByteTimeDomainData(samples);
+    const amplitude = samples.reduce((max, sample) => Math.max(max, Math.abs(sample - 128)), 0);
+    levels.value = [...levels.value.slice(1), Math.min(1, amplitude / 45)];
+  }, 90);
+}
+
+function displayFailure(failure, fallback) {
+  return failure instanceof TypeError || failure?.name === 'TimeoutError' ? fallback : failure.message || fallback;
+}
+
+function startEdit(message) {
+  editingId.value = message.id;
+  editText.value = message.body;
+  error.value = '';
+}
+
+async function applyEdit() {
+  if (busy.value || !editText.value.trim()) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    const id = editingId.value;
+    const body = editText.value.trim();
+    await employeeMessagesApi.edit(id, body);
+    for (const list of [history.value, earlier.value]) {
+      const row = list.find((message) => message.id === id);
+      if (row) Object.assign(row, { body, editedAt: new Date().toISOString() });
+    }
+    editingId.value = '';
+    await refresh();
+    refreshPeople();
+  } catch (failure) {
+    error.value = displayFailure(failure, 'Не удалось сохранить правку. Проверьте соединение.');
+  } finally { busy.value = false; }
+}
+
+async function removeMessage(id) {
+  if (busy.value || !window.confirm('Удалить сообщение у обоих участников?')) return;
+  busy.value = true;
+  error.value = '';
+  try {
+    await employeeMessagesApi.remove(id);
+    history.value = history.value.filter((message) => message.id !== id);
+    earlier.value = earlier.value.filter((message) => message.id !== id);
+    if (editingId.value === id) editingId.value = '';
+    await refresh();
+    refreshPeople();
+  } catch (failure) {
+    error.value = displayFailure(failure, 'Не удалось удалить сообщение. Проверьте соединение.');
+  } finally { busy.value = false; }
+}
 const draftFile = ref(null);
 const draftKind = ref('');
 const previewUrl = ref('');
@@ -62,8 +139,9 @@ watch(previewUrl, (_, previous) => {
 
 function setAttachment(file, kind) {
   if (!file || !file.size) return;
-  if (file.size > 8 * 1024 * 1024) {
-    error.value = 'Вложение должно весить до 8 МБ.';
+  const limit = kind === 'video' ? 20 : 8;
+  if (file.size > limit * 1024 * 1024) {
+    error.value = `Вложение должно весить до ${limit} МБ.`;
     return;
   }
   draftFile.value = file;
@@ -71,14 +149,17 @@ function setAttachment(file, kind) {
   previewUrl.value = URL.createObjectURL(file);
 }
 
-function choosePhoto(event) {
+function chooseFile(event, kind) {
   error.value = '';
-  setAttachment(event.target.files[0], 'photo');
+  setAttachment(event.target.files[0], kind);
   event.target.value = '';
 }
 
 function stopRecording() {
   clearTimeout(recordingTimeout);
+  clearInterval(meterTimer);
+  audioContext?.close().catch(() => {});
+  audioContext = null;
   if (recorder?.state === 'recording') recorder.stop();
   stream?.getTracks().forEach((track) => track.stop());
   stream = null;
@@ -107,6 +188,7 @@ async function startRecording() {
     });
     capture.start();
     recording.value = true;
+    startMeter(stream);
     recordingTimeout = setTimeout(stopRecording, 120000);
   } catch {
     stopRecording();
@@ -126,7 +208,7 @@ async function sendAttachment() {
     await refresh();
     refreshPeople();
   } catch (failure) {
-    error.value = failure.message;
+    error.value = displayFailure(failure, 'Не удалось отправить вложение. Проверьте соединение.');
   } finally { busy.value = false; }
 }
 
@@ -142,18 +224,21 @@ async function refresh() {
     if (version !== requestVersion) return;
     const changed = history.value.at(-1)?.id !== rows.at(-1)?.id;
     history.value = rows;
+    refreshingError.value = '';
     if (changed) {
       await nextTick();
       if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight;
     }
     const ids = rows.filter((row) => row.recipient === ui.login && !row.readAt).map((row) => row.id);
     if (ids.length && version === requestVersion) {
-      await employeeMessagesApi.read(who, ids);
-      window.dispatchEvent(new Event('biotorf-employee-messages'));
-      refreshPeople();
+      try {
+        await employeeMessagesApi.read(who, ids);
+        window.dispatchEvent(new Event('biotorf-employee-messages'));
+        refreshPeople();
+      } catch { /* The next chat refresh retries acknowledgement. */ }
     }
   } catch (failure) {
-    if (version === requestVersion) error.value = failure.message;
+    if (version === requestVersion) refreshingError.value = 'Связь с чатом прервалась. Обновим автоматически.';
   } finally {
     if (version === requestVersion) loading.value = false;
   }
@@ -168,6 +253,8 @@ watch(peer, () => {
   moreHistory.value = true;
   text.value = '';
   error.value = '';
+  refreshingError.value = '';
+  editingId.value = '';
   loading.value = Boolean(peer.value);
   refresh();
 }, { immediate: true });
@@ -175,8 +262,9 @@ watch(peer, () => {
 async function refreshPeople() {
   try {
     people.value = await employeeMessagesApi.people();
-  } catch (failure) {
-    error.value = failure.message;
+    directoryError.value = '';
+  } catch {
+    if (!people.value.length) directoryError.value = 'Не удалось обновить список коллег.';
   }
 }
 onMounted(() => {
@@ -203,11 +291,11 @@ async function loadEarlier() {
     moreHistory.value = rows.length === 100;
     const unread = rows.filter((row) => row.recipient === ui.login && !row.readAt).map((row) => row.id);
     if (unread.length) {
-      await employeeMessagesApi.read(who, unread);
+      await employeeMessagesApi.read(who, unread).catch(() => {});
       window.dispatchEvent(new Event('biotorf-employee-messages'));
     }
   } catch (failure) {
-    if (peer.value === who) error.value = failure.message;
+    if (peer.value === who) error.value = displayFailure(failure, 'Не удалось загрузить предыдущие сообщения.');
   } finally { loadingEarlier.value = false; }
 }
 
@@ -222,7 +310,7 @@ async function send() {
     await refresh();
     refreshPeople();
   } catch (failure) {
-    error.value = failure.message;
+    error.value = displayFailure(failure, 'Не удалось отправить сообщение. Проверьте соединение.');
   } finally {
     busy.value = false;
   }
@@ -236,7 +324,8 @@ async function send() {
       <label class="chat-search"><Search :size="16" aria-hidden="true" />
         <input v-model="search" class="input" type="search" aria-label="Поиск коллег" placeholder="Поиск коллег">
       </label>
-      <p v-if="!colleagues.length" class="mini">Коллеги не найдены.</p>
+      <p v-if="directoryError" class="mini" role="status">{{ directoryError }}</p>
+      <p v-else-if="!colleagues.length" class="mini">Коллеги не найдены.</p>
       <button v-for="item in colleagues" :key="item.login" type="button" class="colleague"
         :aria-pressed="peer === item.login" :disabled="busy || recording || requestingMic" @click="peer = item.login">
         <span class="chat-avatar" aria-hidden="true">{{ avatarLetter(item.name) }}</span>
@@ -259,6 +348,7 @@ async function send() {
       </button>
     </header>
     <div v-else class="chat-empty"><MessageCircle :size="32" aria-hidden="true" /><h2>Выберите диалог</h2><p>Найдите коллегу слева, чтобы начать переписку.</p></div>
+    <p v-if="refreshingError" class="chat-status mini" role="status">{{ refreshingError }}</p>
     <div v-if="peer" ref="transcript" class="transcript" aria-label="История переписки">
       <p v-if="loading" class="mini">Загрузка переписки…</p>
       <p v-else-if="!history.length" class="mini">Сообщений пока нет.</p>
@@ -268,8 +358,21 @@ async function send() {
         <div v-if="!index || dayLabel(allMessages[index - 1].createdAt) !== dayLabel(message.createdAt)" class="chat-day">{{ dayLabel(message.createdAt) }}</div>
         <article class="bubble" :class="{ own: message.sender === ui.login }">
           <EmployeeAttachment v-if="message.attachment" :id="message.id" :kind="message.attachment" />
-          <div v-if="message.body">{{ message.body }}</div>
-          <small>{{ chatTime.format(new Date(message.createdAt)) }}
+          <form v-if="editingId === message.id" class="edit-message" @submit.prevent="applyEdit">
+            <textarea v-model="editText" class="input" aria-label="Изменить сообщение" maxlength="4000" rows="2"></textarea>
+            <div class="actionbar">
+              <button type="submit" class="btn slim primary" :disabled="busy || !editText.trim()">Сохранить</button>
+              <button type="button" class="btn slim ghost" :disabled="busy" @click="editingId = ''">Отмена</button>
+            </div>
+          </form>
+          <div v-else-if="message.body">{{ message.body }}</div>
+          <small>
+            <template v-if="message.sender === ui.login && editingId !== message.id">
+              <button v-if="message.body" type="button" class="bubble-action" aria-label="Редактировать сообщение" title="Редактировать" :disabled="busy" @click="startEdit(message)"><Pencil :size="13" aria-hidden="true" /></button>
+              <button type="button" class="bubble-action" aria-label="Удалить сообщение" title="Удалить" :disabled="busy" @click="removeMessage(message.id)"><Trash2 :size="13" aria-hidden="true" /></button>
+            </template>
+            <span v-if="message.editedAt">изменено</span>
+            {{ chatTime.format(new Date(message.createdAt)) }}
             <component v-if="message.sender === ui.login" :is="message.readAt ? CheckCheck : Check"
               :size="14" :aria-label="message.readAt ? 'Прочитано' : 'Отправлено'" role="img" />
           </small>
@@ -278,17 +381,25 @@ async function send() {
     </div>
     <section v-if="draftFile" class="attachment-preview" aria-label="Вложение перед отправкой">
       <img v-if="draftKind === 'photo'" :src="previewUrl" alt="Предпросмотр фото">
+      <video v-else-if="draftKind === 'video'" :src="previewUrl" controls playsinline preload="metadata" aria-label="Предпросмотр видео"></video>
       <audio v-else :src="previewUrl" controls aria-label="Предпросмотр голосового"></audio>
       <div class="actionbar">
         <button type="button" class="btn primary slim" :disabled="busy" @click="sendAttachment">Отправить вложение</button>
         <button type="button" class="btn slim ghost" :disabled="busy" @click="clearAttachment"><X :size="15" aria-hidden="true" /> Убрать</button>
       </div>
     </section>
+    <div v-if="recording" class="record-meter" role="status">
+      <span class="record-dot" aria-hidden="true"></span>
+      <span>Запись · {{ Math.floor(secondsRecorded / 60) }}:{{ String(secondsRecorded % 60).padStart(2, '0') }}</span>
+      <span class="record-bars" aria-hidden="true"><i v-for="(level, index) in levels" :key="index" :style="{ height: (4 + level * 20) + 'px' }"></i></span>
+    </div>
     <form v-if="person" class="composer" @submit.prevent="send">
       <textarea v-model="text" class="input" rows="2" maxlength="4000" aria-label="Текст сообщения" placeholder="Написать сообщение…" :disabled="busy" @keydown.enter.exact.prevent="send"></textarea>
       <div class="composer-actions">
-      <input ref="photoInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="choosePhoto">
+      <input ref="photoInput" type="file" accept="image/jpeg,image/png,image/webp" hidden @change="chooseFile($event, 'photo')">
       <button type="button" class="btn slim ghost" :disabled="busy || recording || requestingMic" @click="photoInput?.click()"><Camera :size="17" aria-hidden="true" /> Фото</button>
+      <input ref="videoInput" type="file" accept="video/mp4,video/webm" hidden @change="chooseFile($event, 'video')">
+      <button type="button" class="btn slim ghost" :disabled="busy || recording || requestingMic" @click="videoInput?.click()"><Video :size="17" aria-hidden="true" /> Видео</button>
       <button v-if="recording" type="button" class="btn slim danger-text" @click="stopRecording"><Square :size="15" aria-hidden="true" /> Остановить запись</button>
       <button v-else type="button" class="btn slim ghost" :disabled="busy || requestingMic" @click="startRecording"><Mic :size="17" aria-hidden="true" /> Голосовое</button>
       <button class="btn primary" type="submit" :disabled="busy || !text.trim()"><Send :size="16" aria-hidden="true" /> Отправить</button>
@@ -340,4 +451,15 @@ async function send() {
   .composer { flex-direction:column; align-items:stretch; }
   .composer-actions .primary { margin-inline-start:auto; }
 }
+.bubble-action { border:0; background:none; color:var(--muted); display:inline-grid; place-items:center; min-width:22px; min-height:22px; border-radius:5px; }
+.bubble-action:hover { background:var(--surface-hover); color:var(--ink); }
+.edit-message { width:min(340px,65vw); display:grid; gap:5px; }
+.chat-status { margin:0; padding:4px 12px; }
+.attachment-preview video { max-width:100%; max-height:130px; }
+.record-meter { display:flex; align-items:center; gap:8px; padding:7px 12px; font-size:12px; color:var(--danger-ink); background:var(--danger-soft); }
+.record-dot { background:currentColor; width:8px; height:8px; border-radius:50%; animation:pulse 1.1s ease-in-out infinite alternate; }
+.record-bars { display:flex; align-items:center; gap:2px; height:24px; }
+.record-bars i { width:3px; border-radius:4px; background:currentColor; transition:height .09s linear; }
+@keyframes pulse { from { opacity:.4; } to { opacity:1; } }
+@media(prefers-reduced-motion:reduce) { .record-dot { animation:none; } .record-bars i { transition:none; } }
 </style>

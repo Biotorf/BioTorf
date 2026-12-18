@@ -33,6 +33,11 @@ def init_tables(conn):
         "kind TEXT NOT NULL, mime TEXT NOT NULL, content BYTEA NOT NULL)"
     )
 
+    conn.execute(
+        "CREATE TABLE IF NOT EXISTS employee_message_edits ("
+        "message_id TEXT PRIMARY KEY REFERENCES employee_messages(id) ON DELETE CASCADE, edited_at TEXT NOT NULL)"
+    )
+
 
 def employee(login):
     account = users.get(login)
@@ -110,12 +115,13 @@ def thread(peer: str, request: Request, before: str = "", before_id: str = ""):
     params = (me, peer, peer, me) + ((before, before, before_id) if cursor else ())
     with closing(db.connect()) as conn:
         rows = conn.execute(
-            "SELECT id,sender,recipient,body,created_at,read_at,a.kind FROM employee_messages "
+            "SELECT id,sender,recipient,body,created_at,read_at,a.kind,e.edited_at FROM employee_messages "
             "LEFT JOIN employee_message_attachments a ON a.message_id=employee_messages.id "
+            "LEFT JOIN employee_message_edits e ON e.message_id=employee_messages.id "
             "WHERE ((sender=? AND recipient=?) OR (sender=? AND recipient=?))"
             + cursor + " ORDER BY created_at DESC,id DESC LIMIT 100", params,
         ).fetchall()
-    fields = ("id", "sender", "recipient", "body", "createdAt", "readAt", "attachment")
+    fields = ("id", "sender", "recipient", "body", "createdAt", "readAt", "attachment", "editedAt")
     return [{key: row[index] for index, key in enumerate(fields)} for row in reversed(rows)]
 
 
@@ -138,6 +144,37 @@ def send(peer: str, body: MessageIn, request: Request):
     return {"ok": True}
 
 
+@router.patch("/messages/{message_id}")
+def edit_message(message_id: str, body: MessageIn, request: Request):
+    me = own_login(request)
+    text = body.text.strip()
+    if not text:
+        raise HTTPException(422, "Сообщение не может быть пустым.")
+    with closing(db.connect()) as conn, conn:
+        changed = conn.execute(
+            "UPDATE employee_messages SET body=? WHERE id=? AND sender=? AND body<>''",
+            (text, message_id, me),
+        )
+        if not changed.rowcount:
+            raise HTTPException(404, "Сообщение для редактирования не найдено.")
+        conn.execute(
+            "INSERT INTO employee_message_edits(message_id,edited_at) VALUES (?,?) "
+            "ON CONFLICT(message_id) DO UPDATE SET edited_at=excluded.edited_at",
+            (message_id, crm._now()),
+        )
+    return {"ok": True}
+
+
+@router.delete("/messages/{message_id}", status_code=204)
+def delete_message(message_id: str, request: Request):
+    me = own_login(request)
+    with closing(db.connect()) as conn, conn:
+        removed = conn.execute("DELETE FROM employee_messages WHERE id=? AND sender=?", (message_id, me))
+        if not removed.rowcount:
+            raise HTTPException(404, "Сообщение не найдено.")
+
+
+MAX_VIDEO_BYTES = 20 * 1024 * 1024
 MAX_VOICE_BYTES = 8 * 1024 * 1024
 
 
@@ -145,26 +182,26 @@ MAX_VOICE_BYTES = 8 * 1024 * 1024
 def attach(peer: str, request: Request, file: UploadFile = File(...), kind: str = Form(...)):
     me = own_login(request)
     employee(peer)
-    if peer == me or kind not in {"photo", "voice"}:
+    if peer == me or kind not in {"photo", "voice", "video"}:
         raise HTTPException(422, "Выберите коллегу и допустимый тип вложения.")
-    max_bytes = record_photos.MAX_BYTES if kind == "photo" else MAX_VOICE_BYTES
+    max_bytes = {"photo": record_photos.MAX_BYTES, "voice": MAX_VOICE_BYTES, "video": MAX_VIDEO_BYTES}[kind]
     try:
         content = file.file.read(max_bytes + 1)
     finally:
         file.file.close()
     if len(content) > max_bytes:
-        raise HTTPException(413, "Вложение должно весить до 8 МБ.")
+        raise HTTPException(413, f"Вложение должно весить до {max_bytes // (1024 * 1024)} МБ.")
     if kind == "photo":
         content, _, _, _ = record_photos._prepare_image(content)
         mime = "image/webp"
     elif content.startswith(b"\x1a\x45\xdf\xa3"):
-        mime = "audio/webm"
-    elif content.startswith(b"OggS"):
+        mime = "video/webm" if kind == "video" else "audio/webm"
+    elif kind == "voice" and content.startswith(b"OggS"):
         mime = "audio/ogg"
     elif content[4:8] == b"ftyp":
-        mime = "audio/mp4"
+        mime = "video/mp4" if kind == "video" else "audio/mp4"
     else:
-        raise HTTPException(422, "Не удалось распознать формат голосового сообщения.")
+        raise HTTPException(422, "Формат вложения не поддерживается.")
     message_id = uuid4().hex
     with closing(db.connect()) as conn, conn:
         conn.execute(
