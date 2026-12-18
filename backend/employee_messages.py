@@ -50,8 +50,30 @@ def own_login(request):
 @router.get("/people")
 def people(request: Request):
     me = own_login(request)
-    return [{"login": item["login"], "name": item["name"], "position": item["position"]}
-            for item in users.list_all() if item["active"] and item["login"] != me and item["role"] != "pending"]
+    with closing(db.connect()) as conn:
+        rows = conn.execute(
+            """WITH conversations AS (
+                SELECT m.id, m.body, m.created_at, m.sender, m.recipient, m.read_at, a.kind,
+                       CASE WHEN m.sender=? THEN m.recipient ELSE m.sender END AS peer
+                FROM employee_messages m
+                LEFT JOIN employee_message_attachments a ON a.message_id=m.id
+                WHERE m.sender=? OR m.recipient=?
+            ), ranked AS (
+                SELECT *,
+                       ROW_NUMBER() OVER (PARTITION BY peer ORDER BY created_at DESC,id DESC) AS position,
+                       SUM(CASE WHEN recipient=? AND read_at IS NULL THEN 1 ELSE 0 END)
+                           OVER (PARTITION BY peer) AS unread
+                FROM conversations
+            )
+            SELECT peer,body,created_at,kind,unread FROM ranked WHERE position=1""", (me, me, me, me),
+        ).fetchall()
+    conversations = {row[0]: {"preview": row[1], "latestAt": row[2], "attachment": row[3], "unread": row[4]}
+                     for row in rows}
+    return [
+        {"login": item["login"], "name": item["name"], "position": item["position"],
+         **conversations.get(item["login"], {})}
+        for item in users.list_all() if item["active"] and item["login"] != me and item["role"] != "pending"
+    ]
 
 
 @router.get("/people/{peer}")

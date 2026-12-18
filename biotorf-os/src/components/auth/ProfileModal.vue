@@ -84,7 +84,8 @@ async function changePass() {
 <template>
   <div class="profile">
     <div v-if="loading" class="muted">Загрузка…</div>
-    <template v-else>
+    <div v-else class="profile-layout">
+      <aside class="profile-identity">
       <div class="head">
         <div class="avatar"><img v-if="photo" :src="photo" alt="Фото профиля"><span v-else>{{ (p.name || loginName || '?')[0].toUpperCase() }}</span></div>
         <div>
@@ -102,6 +103,9 @@ async function changePass() {
         <button v-if="photo" type="button" class="btn slim ghost" :disabled="photoBusy" @click="clearPhoto">Удалить фото</button>
       </div>
       <p v-if="photoError" class="msg err" role="alert">{{ photoError }}</p>
+      </aside>
+      <div class="profile-main">
+      <h2>Рабочие данные</h2>
       <form class="profile-fields" @submit.prevent="save">
       <label class="fl">Имя<input v-model="p.name" class="input" placeholder="Иван Петров" /></label>
       <label class="fl">Должность<input v-model="p.position" class="input" placeholder="Агроном-консультант" /></label>
@@ -135,7 +139,8 @@ async function changePass() {
         <p v-if="passMsg" class="msg">{{ passMsg }}</p>
         <button class="btn primary slim" @click="changePass">Сменить пароль</button>
       </div>
-    </template>
+      </div>
+    </div>
   </div>
 </template>
 
@@ -160,4 +165,11 @@ async function changePass() {
 .profile-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .full{grid-column:1/-1}
 @media(max-width:450px){.profile-fields{grid-template-columns:1fr}}
+.profile-layout{display:grid;grid-template-columns:minmax(155px,220px) minmax(0,1fr);gap:20px;align-items:start}
+.profile-identity{padding:12px;border:1px solid var(--border);border-radius:14px;background:var(--surface-soft)}
+.profile-identity .head{padding:8px;flex-direction:column;align-items:flex-start}
+.profile-identity .avatar{width:72px;height:72px;border-radius:20px;font-size:26px}
+.photo-actions{flex-wrap:wrap}
+.profile-main h2{margin-bottom:13px}
+@media(max-width:650px){.profile-layout{grid-template-columns:1fr}.profile-identity .head{flex-direction:row;align-items:center}}
 </style>
