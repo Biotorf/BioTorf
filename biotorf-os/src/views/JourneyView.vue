@@ -358,6 +358,29 @@ async function cancelOrder() {
     cancelling.value = false;
   }
 }
+const deletingJourney = ref(false);
+async function removeJourney() {
+  const id = journey.value?.id;
+  if (!id || deletingJourney.value || !canWork.value) return;
+  if (!window.confirm('Удалить карточку сквозного процесса? Клиент, заявка и связанные документы останутся в CRM.')) return;
+  deletingJourney.value = true;
+  error.value = '';
+  try {
+    await db.deleteRow('journeys', id, { requireServer: true });
+    if (selectedId.value === id) {
+      const replacement = journeys.value[0]?.id;
+      if (replacement) pick(replacement);
+      else {
+        selectedId.value = null;
+        ui.activeWork = null;
+        review.value = null;
+        history.replaceState(history.state, '', '#/journey');
+      }
+    }
+  } catch (cause) {
+    if (selectedId.value === id) error.value = cause.message || 'Не удалось удалить карточку.';
+  } finally { deletingJourney.value = false; }
+}
 function addNote() {
   if (!note.value.trim() || !journey.value) return;
   db.log(journey.value, `Заметка · ${ui.name || ui.login || 'CRM'}: ${note.value.trim()}`);
@@ -645,6 +668,8 @@ function skuChanged(line) {
             <button v-if="canWork && isAgro && deal && !pilot && !finished" type="button" class="btn slim ghost" @click="openEditor('pilot')">Добавить пилот</button>
             <button v-if="canWork && next.phase !== 5 && !finished" type="button" class="btn slim ghost" @click="openEditor('followup')">Поставить задачу</button>
             <button v-if="canWork && shipment?.received && !finished" type="button" class="btn slim ghost" @click="completeSale">Завершить сделку</button>
+            <button v-if="canWork" type="button" class="btn slim danger-text" :disabled="deletingJourney || cancelling"
+              @click="removeJourney">{{ deletingJourney ? 'Удаляем…' : 'Удалить карточку процесса' }}</button>
           </div>
           <details v-if="documents.length || plans.length" class="support-item">
             <summary>Связанные документы</summary>

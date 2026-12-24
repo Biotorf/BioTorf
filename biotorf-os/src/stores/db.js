@@ -726,10 +726,11 @@ export const useDbStore = defineStore('db', {
         return response || { created, updated, total: rows.size, records: savedRecords };
       });
     },
-    async deleteRow(coll, id) {
+    async deleteRow(coll, id, { requireServer = false } = {}) {
       if (!SYNC_COLLECTIONS.includes(coll)) throw new Error('Неизвестная таблица: ' + coll);
       return serializeCrm(this.crmSync, async () => {
-        const online = apiOn();
+        const online = apiOn() || (requireServer && await checkApi({ force: true }));
+        if (requireServer && !online) throw new Error('Для удаления карточки подключитесь к серверу.');
         if (online) {
           if (this.crmSync.pending[coll].has(String(id))) await this.flushCrmChanges();
           const record = this.data[coll]?.find((row) => row.id === id);

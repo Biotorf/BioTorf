@@ -367,6 +367,14 @@ def _remember_deletions(tx, coll: str, rid: str | None = None):
 
 
 def _protect_stock_history(tx, coll, ids):
+    if coll == "journeys" and ids:
+        import inventory
+        wanted = set(ids)
+        linked_orders = {row["orderId"] for row in list_records(tx, "journeys")
+                         if row["id"] in wanted and row.get("orderId")}
+        if any((row.get("journeyId") in wanted or row["id"] in linked_orders)
+               and row.get("status") not in inventory.CANCELLED for row in list_records(tx, "orders")):
+            raise ValueError("У процесса есть действующий заказ. Для удаления карточки сначала отмените заказ.")
     if coll == "purchaseOrders":
         import purchases
         if ids and purchases.linked_receipts(tx, set(ids)):
@@ -598,7 +606,7 @@ def wipe_collection(conn, coll: str, *, actor: str = "CRM") -> int:
         if coll == "invoices":
             for row in list_records(tx, coll):
                 _invoice_automation(tx, coll, row["id"], row, None, actor=actor)
-        if coll in {"production", "skus", "shipments", "orders", "purchaseOrders"}:
+        if coll in {"production", "skus", "shipments", "orders", "purchaseOrders", "journeys"}:
             ids = [row["id"] for row in list_records(tx, coll)]
             _protect_stock_history(tx, coll, ids)
             _remove_stock_items(tx, coll, ids)

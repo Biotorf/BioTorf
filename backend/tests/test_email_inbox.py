@@ -108,3 +108,16 @@ class EmailInboxTest(unittest.TestCase):
         request.state.role = "director"
         state = main._scoped_crm_state(request, crm.get_state(self.conn))
         self.assertEqual({task["id"] for task in state["tasks"]}, {"T1", "T2"})
+
+    def test_journey_deletion_preserves_client_and_rejects_an_active_order(self):
+        crm.upsert(self.conn, "journeys", {"id": "DRAFT", "farmId": "BUYER"})
+        self.assertTrue(crm.delete(self.conn, "journeys", "DRAFT"))
+        self.assertIsNotNone(crm.get_record(self.conn, "farms", "BUYER"))
+        crm.upsert(self.conn, "journeys", {"id": "SALE", "farmId": "BUYER"})
+        crm.upsert(self.conn, "orders", {"id": "ORDER", "journeyId": "SALE", "status": "Подтверждён"})
+        with self.assertRaisesRegex(ValueError, "действующий заказ"):
+            crm.delete(self.conn, "journeys", "SALE")
+        with crm.write_transaction(self.conn) as tx:
+            sales.cancel_order(tx, "ORDER", actor="test")
+        self.assertTrue(crm.delete(self.conn, "journeys", "SALE"))
+        self.assertEqual(crm.get_record(self.conn, "orders", "ORDER")["status"], "Отменён")
