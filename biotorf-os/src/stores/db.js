@@ -316,7 +316,8 @@ export const useDbStore = defineStore('db', {
         const shortKey = btoa(String.fromCharCode(...bytes)).replaceAll('+', '-').replaceAll('/', '_');
         return (prefix === 'skus' ? 'P-' : 'F-') + shortKey;
       }
-      return prefix + '-' + (globalThis.crypto?.randomUUID?.() || Date.now().toString(36) + Math.random().toString(36).slice(2));
+      const bytes = globalThis.crypto.getRandomValues(new Uint8Array(8));
+      return prefix + '-' + btoa(String.fromCharCode(...bytes)).replace(/=/g, '').replaceAll('+', '-').replaceAll('/', '_');
     },
     log(j, text) {
       j.history ??= [];
@@ -392,23 +393,40 @@ export const useDbStore = defineStore('db', {
       this.save('Квалификация лида', journeyId);
       return j;
     },
-    createDealFromJourney(journeyId, { volumeL, amount }) {
+    saleItems(lines) {
+      const items = (lines || []).map((it) => {
+        const sku = this.skuById(it.sku);
+        const packs = Number(it.packs);
+        const price = Number(it.price);
+        const pack = Number(sku?.pack);
+        if (!isFinished(sku) || stockUnit(sku) !== 'шт.' || !Number.isSafeInteger(packs) || packs < 1 || !Number.isFinite(price) || price <= 0 || !Number.isFinite(pack) || pack <= 0) {
+          throw new Error('Для каждой позиции выберите товар с фасовкой, укажите целое количество упаковок и цену больше нуля.');
+        }
+        return { sku: sku.id, name: sku.name, pack, packs, unit: 'шт.', liters: packs * pack, price, sum: Math.round(packs * price * 100) / 100 };
+      });
+      if (!items.length) throw new Error('Добавьте хотя бы один товар.');
+      return items;
+    },
+    createDealFromJourney(journeyId, input) {
       const j = this.journeyById(journeyId);
       if (!j) return null;
       const existing = this.dealById(j.dealId);
       if (existing) return existing;
       const lead = this.data.leads.find((l) => l.id === j.leadId);
       const farm = j.farmId ? this.farmById(j.farmId) : null;
+      const items = this.saleItems(input.items);
+      const volumeL = items.reduce((sum, item) => sum + item.liters, 0);
+      const amount = Math.round(items.reduce((sum, item) => sum + item.sum, 0) * 100) / 100;
       const d = {
         id: this.uid('D'), title: `${farm?.name || lead?.name || 'Сделка'} — поставка BIOTORF`,
-        farmId: j.farmId, stage: 'Пилот или КП', amount: Number(amount) || 0,
+        farmId: j.farmId, items, stage: 'Пилот или КП', amount: Number(amount) || 0,
         volumeL: Number(volumeL) || 0, owner: j.owner, next: j.next || null, journeyId: j.id,
       };
       this.data.deals.push(d);
       j.dealId = d.id;
       j.stage = 'Пилот или КП';
       if (lead) lead.status = 'Сделка создана';
-      this.log(j, `Создана сделка ${d.id}: ${volumeL} л · ${amount} сом`);
+      this.log(j, `Создана сделка: ${volumeL} л · ${amount} сом`);
       this.save('Создана сделка из маршрута', `${j.id} → ${d.id}`);
       return d;
     },
@@ -435,17 +453,7 @@ export const useDbStore = defineStore('db', {
       if (!j) return null;
       if (!this.dealById(j.dealId)) throw new Error('Сначала создайте сделку.');
       if (this.orderById(j.orderId)) throw new Error('Из этого предложения уже оформлен заказ.');
-      const items = (q.items || []).map((it) => {
-        const sku = this.skuById(it.sku);
-        const packs = Number(it.packs);
-        const price = Number(it.price);
-        const pack = Number(sku?.pack);
-        if (!isFinished(sku) || stockUnit(sku) !== 'шт.' || !Number.isSafeInteger(packs) || packs < 1 || !Number.isFinite(price) || price <= 0 || !Number.isFinite(pack) || pack <= 0) {
-          throw new Error('Для каждой позиции выберите товар с фасовкой, укажите целое количество упаковок и цену больше нуля.');
-        }
-        return { sku: sku.id, name: sku.name, pack, packs, unit: 'шт.', liters: packs * pack, price, sum: Math.round(packs * price * 100) / 100 };
-      });
-      if (!items.length) throw new Error('Добавьте хотя бы одну позицию в КП.');
+      const items = this.saleItems(q.items);
       const total = Math.round(items.reduce((sum, item) => sum + item.sum, 0) * 100) / 100;
       const previous = this.quoteById(j.quoteId);
       if (previous && previous.status !== 'Черновик') throw new Error('Редактировать можно только черновик КП.');
@@ -460,20 +468,32 @@ export const useDbStore = defineStore('db', {
       j.quoteId = quote.id;
       j.stage = 'Пилот или КП';
       const deal = j.dealId ? this.dealById(j.dealId) : null;
-      if (deal) deal.amount = total;
+      if (deal) Object.assign(deal, { amount: total, items: items.map((item) => ({ ...item })),
+        volumeL: items.reduce((sum, item) => sum + item.liters, 0) });
       this.log(j, `Создано КП ${quote.number} на ${total} сом`);
       this.save('Создано КП', `${j.id} → ${quote.id}`);
       return quote;
     },
-    markQuoteSent(journeyId) {
+    markQuoteSent(journeyId, channel, owner, queued = false) {
       const journey = this.journeyById(journeyId);
       const quote = journey && this.quoteById(journey.quoteId);
       if (!quote || quote.status !== 'Черновик') return quote;
-      quote.status = 'Отправлено';
-      journey.stage = 'КП отправлено';
+      quote.status = channel ? 'Отправлено' : 'Отправка пропущена';
+      quote.sentVia = channel || null;
+      quote.deliveryPending = queued;
+      journey.stage = channel ? 'КП отправлено' : 'Переговоры';
       const deal = this.dealById(journey.dealId);
-      if (deal) deal.stage = 'КП отправлено';
-      this.log(journey, `Отмечена отправка КП ${quote.number}`);
+      if (deal) deal.stage = journey.stage;
+      if (channel) {
+        const deadline = new Date();
+        deadline.setDate(deadline.getDate() + 1);
+        const due = deadline.toLocaleDateString('sv-SE');
+        const client = this.farmById(journey.farmId);
+        this.addTask({ title: 'Созвониться с клиентом по КП' + (client ? ' · ' + client.name : ''),
+          owner: owner || journey.owner, due, status: 'Открыта', farmId: journey.farmId,
+          refKind: 'journey', refId: journey.id });
+      }
+      this.log(journey, channel ? `КП ${quote.number} · ${channel}` : `Отправка КП ${quote.number} пропущена`);
       this.save('Отмечена отправка КП', quote.id);
       return quote;
     },
@@ -533,7 +553,7 @@ export const useDbStore = defineStore('db', {
       this.save('Создана отгрузка', `${j.id} → ${sh.id}`);
       return sh;
     },
-    confirmShipmentReceived(shipmentId, { nextTask, nextDate } = {}) {
+    confirmShipmentReceived(shipmentId, { nextTask, nextDate, taskOwner } = {}) {
       const sh = (this.data.shipments || []).find((x) => x.id === shipmentId);
       if (!sh || sh.received) return sh;
       if (sh.journeyId && !sh.stockEventId) throw new Error('Сначала проведите отгрузку со склада.');
@@ -546,7 +566,7 @@ export const useDbStore = defineStore('db', {
       const order = this.orderById(sh.orderId);
       if (order) order.status = 'Отгружен';
       if (nextTask) {
-        this.addTask({ title: nextTask, owner: j?.owner || 'Менеджер А', due: nextDate || null, priority: 'Средний', refKind: 'journey', refId: j?.id || null, status: 'Открыта' });
+        this.addTask({ title: nextTask, owner: taskOwner || j?.owner || 'Менеджер А', due: nextDate || null, priority: 'Средний', refKind: 'journey', refId: j?.id || null, status: 'Открыта' });
         if (j) this.log(j, `Поставлена следующая задача «${nextTask}»`);
       }
       this.save('Подтверждено получение отгрузки', sh.number);

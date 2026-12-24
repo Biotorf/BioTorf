@@ -122,7 +122,7 @@ class ValuationTest(unittest.TestCase):
                        "unit": "шт.", "lot": "L", "qty": 10}],
         }, actor="test", role="warehouse")
         for suffix in ("1", "2"):
-            crm.upsert(self.conn, "quotes", {"id": "Q" + suffix, "status": "Отправлено",
+            crm.upsert(self.conn, "quotes", {"id": "Q" + suffix, "status": "Отправлено" if suffix == "1" else "Отправка пропущена",
                        "items": [{"sku": "Home", "packs": 8, "pack": 1}], "total": "850.50",
                        "paymentDue": "2027-01-18"})
             crm.upsert(self.conn, "journeys", {"id": "J" + suffix, "farmId": "BUYER", "quoteId": "Q" + suffix})

@@ -1,11 +1,20 @@
 <script setup>
 import { Bell, CalendarDays, Settings } from 'lucide-vue-next';
 import { computed, ref, useId } from 'vue';
+import CrmSelectField from '@/components/CrmSelectField.vue';
+import { useDbStore } from '@/stores/db';
 import ThemeToggle from '@/components/ui/ThemeToggle.vue';
 import { useNotifications } from '@/composables/useNotifications';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
+const db = useDbStore();
+const currency = ref('KGS');
+const currencyNames = { KGS: 'Кыргызский сом', USD: 'Доллар США', EUR: 'Евро',
+  RUB: 'Российский рубль', KZT: 'Казахстанский тенге', UZS: 'Узбекский сум' };
+const currencies = computed(() => db.optionsFor('currencies').map((code) => ({
+  value: code, label: currencyNames[code] ? code + ' · ' + currencyNames[code] : code,
+})));
 const notifications = useNotifications();
 const notificationCount = computed(() => notifications.value.reduce((sum, item) => sum + (item.count || 1), 0));
 const settingsId = useId();
@@ -68,6 +77,11 @@ function openNotification(item) {
       <h3>Внешний вид</h3>
       <ThemeToggle full />
     </div>
+    <details class="currency-settings" @toggle="db.refreshListOptions().catch(() => {})">
+      <summary>Справочник валют</summary>
+      <CrmSelectField v-model="currency" label="Валюта" :options="currencies" list-key="currencies" searchable />
+      <p class="mini">Валюта складского и финансового учёта — кыргызский сом.</p>
+    </details>
     <div class="settings-links">
       <button type="button" class="btn slim ghost" @click="ui.openMyProfile(); settingsPanel?.hidePopover()">Мой профиль</button>
       <button v-if="['director', 'operations'].includes(ui.role)" type="button" class="btn slim ghost" @click="go('organization')">Настройки организации</button>
@@ -88,6 +102,8 @@ function openNotification(item) {
 .notification-item:hover { background: var(--surface-hover); }
 .settings-popover { width: min(440px, calc(100vw - 28px)); }
 .appearance h3 { margin-bottom: 6px; }
+.currency-settings { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; }
+.currency-settings summary { cursor: pointer; margin-bottom: 6px; }
 .settings-links { display: grid; gap: 6px; margin-top: 12px; }
 .settings-links button { text-align: start; }
 </style>

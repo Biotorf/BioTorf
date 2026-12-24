@@ -209,7 +209,9 @@ const coreFields = {
   production: ['date', 'sku', 'lot', 'qty', 'plannedVolumeL', 'status',
     'inputLot', 'actualQty', 'qcStatus'],
 };
-const visibleFields = computed(() => props.recipeOnly ? [] : fields.value.filter((key) => !['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'materialsCost', 'unitCost'].includes(key) &&
+const visibleFields = computed(() => props.recipeOnly ? [] : fields.value.filter((key) => key !== 'id' &&
+  !(props.coll === 'tasks' && (['refKind', 'refId'].includes(key) || (key === 'owner' && ui.role !== 'director'))) &&
+  !['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'materialsCost', 'unitCost'].includes(key) &&
   (props.coll !== 'skus' || !['id', 'stockType', 'recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'stock', 'createdAt'].includes(key)) &&
   (props.coll !== 'skus' || (form.value.type === RAW
     ? ['id', 'name', 'type', 'category', 'unit', 'price', 'notes'].includes(key)
@@ -288,6 +290,7 @@ function initForm() {
   })) : [];
   initialItems.value = JSON.stringify(lineItems.value);
   initial = f;
+  if (props.coll === 'tasks' && !props.record && ui.role !== 'director') f.owner = ui.login || ui.name;
   form.value = { ...f };
 }
 watch(fields, initForm, { immediate: true });

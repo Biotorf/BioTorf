@@ -1,11 +1,13 @@
 <script setup>
+import { commsApi } from '@/api/commsClient';
+import { crmDisplayValue, readableHistory } from '@/data/crmFields';
 import ConductShipmentButton from '@/components/ConductShipmentButton.vue';
 import { inventoryApi } from '@/api/inventoryClient';
 import { organizationApi } from '@/api/organizationClient';
 import { escapeHtml, printHtml } from '@/utils/spreadsheet';
 import { FINISHED, balanceWarehouseType, isFinished, stockUnit } from '@/data/stockCatalog';
 import { inventoryLink } from '@/utils/inventoryLink';
-import { computed, reactive, onMounted, onUnmounted, ref, watch } from 'vue';
+import { computed, inject, reactive, onMounted, onUnmounted, ref, watch } from 'vue';
 import BackendBadge from '@/components/ui/BackendBadge.vue';
 import CrmSelectField from '@/components/CrmSelectField.vue';
 import { useFormatters } from '@/composables/useFormatters';
@@ -14,6 +16,7 @@ import { useDbStore } from '@/stores/db';
 import { useUiStore } from '@/stores/ui';
 
 const db = useDbStore();
+const trainingActive = inject('trainingActive', ref(false));
 const ui = useUiStore();
 const { day, money } = useFormatters();
 const { canEdit, canEditCollection, canSeeFarm } = usePermissions();
@@ -136,7 +139,7 @@ function matchingClient(phone) {
 function openEditor(key) {
   error.value = '';
   editor.value = key;
-  if (key === 'quote' && !checkingStock.value) refreshStock();
+  if (['quote', 'deal'].includes(key) && !checkingStock.value) refreshStock();
   const q = journey.value?.qualification || {};
   const selectedClient = key === 'qualification' ? client.value || matchingClient(q.phone || lead.value?.phone) : null;
   const forms = {
@@ -148,9 +151,9 @@ function openEditor(key) {
       contactName: q.contactName || lead.value?.contactName || '', phone: q.phone || lead.value?.phone || '',
       telegram: q.telegram || '', email: q.email || '', source: q.source || lead.value?.source || '', note: q.note || '',
     }),
-    deal: () => ({ volumeL: '', amount: '' }),
+    deal: () => ({ items: [{ sku: '', packs: 1, price: '' }] }),
     pilot: () => ({ crop: q.crop || '', area: '', control: '', goal: '', date: '' }),
-    quote: () => quote.value?.status === 'Черновик' ? { ...quote.value, items: quote.value.items.map((item) => ({ ...item })) } : ({ date: new Date().toISOString().slice(0, 10), terms: '', items: [{ sku: '', packs: 1, price: '' }] }),
+    quote: () => quote.value?.status === 'Черновик' ? { ...quote.value, items: quote.value.items.map((item) => ({ ...item })) } : ({ date: new Date().toISOString().slice(0, 10), terms: '', items: deal.value?.items?.length ? deal.value.items.map((row) => ({ ...row })) : [{ sku: '', packs: 1, price: '' }] }),
     shipment: () => ({ planDate: '', carrier: '', vehicle: '', driver: '' }),
     received: () => ({ nextTask: isAgro.value ? 'Уточнить результат применения' : 'Уточнить, всё ли в порядке с заказом', nextDate: '' }),
     followup: () => ({ result: '', owner: journey.value?.owner || '', due: journey.value?.next || '' }),
@@ -214,16 +217,13 @@ async function saveEditor() {
             Number.isFinite(Number(item.price)) && Number(item.price) > 0;
         });
         if (!valid) throw new Error('Выберите товар с указанной фасовкой и проверьте количество и цену.');
-        db.createDealFromJourney(id, {
-          volumeL: value.items.reduce((sum, item) => sum + Number(item.packs) * Number(db.skuById(item.sku).pack), 0),
-          amount: quoteTotal.value,
-        });
+        db.createDealFromJourney(id, value);
       }
       return db.createQuoteFromJourney(id, value);
     },
     shipment: () => db.createShipmentFromJourney(id, value),
-    received: () => db.confirmShipmentReceived(shipment.value.id, value),
-    followup: () => db.setJourneyNext(id, value),
+    received: () => db.confirmShipmentReceived(shipment.value.id, { ...value, taskOwner: ui.role === 'director' ? null : ui.login || ui.name }),
+    followup: () => db.setJourneyNext(id, ui.role === 'director' ? value : { ...value, owner: ui.login || ui.name }),
   };
   savingEditor.value = true;
   error.value = '';
@@ -246,17 +246,69 @@ function completeSale() {
   });
 }
 
+function quoteText(offer) {
+  const lines = (offer.items || []).map((item) => `${item.name || 'Товар'} — ${item.packs} шт. × ${money(item.price)}`);
+  return [`Коммерческое предложение ${offer.number || ''}`.trim(), client.value?.name, ...lines,
+    `Итого: ${money(offer.total)}`, offer.terms].filter(Boolean).join('\n');
+}
 async function copyQuote() {
-  const offer = quote.value;
-  if (!offer) return;
-  const lines = (offer.items || []).map((item) => `${item.name || item.sku} — ${item.packs} уп. × ${money(item.price)}`);
-  const text = [`Предложение ${offer.number || ''}`.trim(), ...lines, `Итого ${money(offer.total)}`, offer.terms].filter(Boolean).join('\n');
+  if (!quote.value) return;
   try {
-    await navigator.clipboard.writeText(text);
+    await navigator.clipboard.writeText(quoteText(quote.value));
     feedback.value = 'Предложение скопировано.';
   } catch {
     error.value = 'Не удалось скопировать предложение. Его можно открыть в связанных документах.';
   }
+}
+
+const sendChannel = ref('whatsapp');
+const sendingQuote = ref(false);
+const sendAddress = ref('');
+function openQuoteSending() {
+  openEditor('sendQuote');
+  sendChannel.value = 'whatsapp';
+  fillRecipient();
+}
+function fillRecipient() {
+  const contacts = db.data.contacts.filter((entry) => entry.farmId === client.value?.id);
+  const primary = contacts.find((entry) => entry.primary) || contacts[0];
+  sendAddress.value = sendChannel.value === 'whatsapp'
+    ? primary?.whatsapp || primary?.phone || client.value?.phone || ''
+    : primary?.telegram || client.value?.telegram || '';
+}
+function skipSending() {
+  db.markQuoteSent(journey.value.id, null);
+  closeEditor();
+}
+function recordExternalSending() {
+  if (!window.confirm('Подтвердить, что КП уже передано клиенту другим способом?')) return;
+  db.markQuoteSent(journey.value.id, 'Другой канал', ui.login || ui.name);
+  closeEditor();
+}
+async function sendQuote() {
+  if (sendingQuote.value || quote.value?.status !== 'Черновик') return;
+  if (trainingActive.value) { error.value = 'Отправка доступна после завершения обучения.'; return; }
+  const id = journey.value.id;
+  const offer = quote.value;
+  const channel = sendChannel.value;
+  const address = sendAddress.value.trim();
+  if (!address) { error.value = 'Укажите адрес получателя.'; return; }
+  sendingQuote.value = true;
+  error.value = '';
+  try {
+    const result = await commsApi.startChat({ kind: channel, text: quoteText(offer),
+      farmId: client.value?.id, contact: client.value?.name,
+      phone: channel === 'whatsapp' ? address : null, handle: channel === 'telegram' ? address : null });
+    if (result.error) throw new Error(result.error);
+    db.markQuoteSent(id, channel === 'whatsapp' ? 'WhatsApp' : 'Telegram', ui.login || ui.name, !result.sent);
+    if (journey.value?.id === id) closeEditor();
+    await db.pushCrmState();
+    if (journey.value?.id === id) feedback.value = result.sent
+      ? 'Канал принял КП. Создана задача на звонок.'
+      : 'КП поставлено в очередь. Создана задача на звонок.';
+  } catch (cause) {
+    error.value = cause.message || 'Не удалось отправить КП.';
+  } finally { sendingQuote.value = false; }
 }
 
 async function confirmOrder() {
@@ -358,13 +410,11 @@ const next = computed(() => {
   if (['Отменён', 'Отменен'].includes(invoice.value?.status)) return { phase: 3, title: 'Счёт отменён', text: 'Проверьте документы заказа перед отгрузкой.' };
   if (invoice.value) return { phase: 3, title: 'Сверьте оплату', text: `${invoice.value.number || 'Счёт'} · К оплате ${money(db.invoiceBalance(invoice.value))}`, button: 'Подтвердить оплату', action: payInvoice };
   if (order.value) return { phase: 3, title: 'Проверьте счёт', text: 'У заказа нет связанного счёта. Откройте заказ, чтобы проверить документы.', button: 'Открыть заказ', action: () => ui.openRecord('order', order.value.id) };
-  if (quote.value?.status === 'Черновик') return { phase: 2, title: 'Передайте предложение клиенту', text: 'После отправки в согласованном канале отметьте это в сделке.', button: 'Отметить отправку', action: () => run(() => db.markQuoteSent(journey.value.id)) };
-  if (['Отправлено', 'Принят'].includes(quote.value?.status)) return { phase: 3, title: 'Подтвердите согласие клиента', text: 'CRM создаст заказ и счёт, зарезервирует доступный товар и передаст дефицит в производство.', button: 'Оформить заказ', action: confirmOrder };
+  if (quote.value?.status === 'Черновик') return { phase: 2, title: 'Коммерческое предложение', text: 'Отправьте КП клиенту или перейдите к заказу, если условия уже согласованы.', button: 'Отправить КП', action: openQuoteSending };
+  if (['Отправлено', 'Принят', 'Отправка пропущена'].includes(quote.value?.status)) return { phase: 3, title: 'Подтвердите согласие клиента', text: 'CRM создаст заказ и счёт, зарезервирует доступный товар и передаст дефицит в производство.', button: 'Оформить заказ', action: confirmOrder };
   if (!client.value) return { phase: 0, title: 'Выберите покупателя', text: 'Привяжите заявку к карточке клиента перед оформлением документов.', button: 'Выбрать клиента', action: () => openEditor('qualification') };
-  if (deal.value || isRetail.value) return { phase: deal.value ? 2 : 1, title: 'Подготовьте предложение',
-    text: isRetail.value && !deal.value ? 'Укажите товары, упаковки и цены. Сделка создастся вместе с черновиком предложения.'
-      : 'Укажите товары, упаковки и цены. Предложение сохранится черновиком.', button: 'Подготовить КП', action: () => openEditor('quote') };
-  if (journey.value?.qualification) return { phase: 1, title: 'Откройте сделку', text: 'Можно указать ожидаемые объём и сумму. Точный состав заказа появится позже.', button: 'Создать сделку', action: () => openEditor('deal') };
+  if (deal.value) return { phase: 2, title: 'Подготовьте КП', text: 'Позиции и цены уже перенесены из сделки.', button: 'Подготовить КП', action: () => openEditor('quote') };
+  if (client.value) return { phase: 1, title: 'Состав заказа', text: 'Выберите товары из каталога и проверьте остаток.', button: 'Создать сделку', action: () => openEditor('deal') };
   return { phase: 0, title: 'Уточните, кто клиент', text: 'Привяжите заявку к существующей карточке или создайте нового клиента.', button: 'Уточнить клиента', action: () => openEditor('qualification') };
 });
 
@@ -379,10 +429,10 @@ const documents = computed(() => [
 const reviewKinds = [['lead'], ['deal', 'pilot'], ['quote'], ['order', 'invoice'], ['shipment'], []];
 const reviewDocuments = computed(() => documents.value.filter(([kind]) => reviewKinds[review.value]?.includes(kind)));
 const formClient = computed(() => form.value.farmId && db.farmById(form.value.farmId));
-const quoteTotal = computed(() => editor.value === 'quote'
-  ? form.value.items.reduce((sum, line) => sum + Number(line.packs || 0) * Number(line.price || 0), 0) : 0);
+const quoteTotal = computed(() => ['quote', 'deal'].includes(editor.value)
+  ? (form.value.items || []).reduce((sum, line) => sum + Number(line.packs || 0) * Number(line.price || 0), 0) : 0);
 const formTitles = { lead: 'Новая заявка', qualification: 'Данные клиента', deal: 'Новая сделка', pilot: 'Новый пилот',
-  quote: 'Предложение клиенту', shipment: 'Новая отгрузка', received: 'Подтверждение доставки', followup: 'Следующий контакт' };
+  quote: 'Предложение клиенту', sendQuote: 'Отправить КП', shipment: 'Новая отгрузка', received: 'Подтверждение доставки', followup: 'Следующий контакт' };
 
 function skuChanged(line) {
   const sku = line.sku ? db.skuById(line.sku) : null;
@@ -412,7 +462,7 @@ function skuChanged(line) {
             :aria-current="entry.id === selectedId ? 'true' : undefined" @click="pick(entry.id)">
             <strong>{{ entry.name }}</strong>
             <span v-if="entry.company && entry.company !== entry.name" class="request-meta">{{ entry.company }}</span>
-            <span class="request-meta">{{ entry.stage }}<template v-if="entry.next"> · {{ day(entry.next) }}</template></span>
+            <span class="request-meta">{{ crmDisplayValue(entry.stage) }}<template v-if="entry.next"> · {{ day(entry.next) }}</template></span>
           </button>
         </div>
         <p v-else class="mini rail-empty">{{ ui.search ? 'Заявки не найдены.' : 'Заявок пока нет.' }}</p>
@@ -459,13 +509,14 @@ function skuChanged(line) {
               <p>{{ next.text }}</p>
               <p v-if="journey.next" class="mini next-date">Следующий контакт {{ day(journey.next) }}</p>
             </div>
+            <button v-if="next.phase > 0" type="button" class="btn slim ghost" @click="review = next.phase - 1">← Предыдущий шаг</button>
             <button v-if="next.button && canWork" type="button" class="btn primary" :disabled="confirmingOrder" @click="next.action()">{{ confirmingOrder ? 'Подтверждаем…' : next.button }}</button>
           </section>
         </section>
 
         <p v-if="error && !editor" class="form-error" role="alert">{{ error }}</p>
         <p v-if="feedback && !editor" class="form-feedback" role="status">{{ feedback }}</p>
-        <form v-if="editor" class="panel sale-form" @submit.prevent="saveEditor">
+        <form v-if="editor" class="panel sale-form" @submit.prevent="editor === 'sendQuote' ? sendQuote() : saveEditor()">
           <h2>{{ formTitles[editor] }}</h2>
           <div v-if="editor === 'lead'" class="formgrid">
             <label class="field full">Тема заявки<input v-model.trim="form.name" class="input" required placeholder="Например, магазин запрашивает прайс BioTorf Home" /></label>
@@ -518,10 +569,6 @@ function skuChanged(line) {
               </div>
             </details>
           </div>
-          <div v-else-if="editor === 'deal'" class="formgrid">
-            <label class="field">Ожидаемый объём, л<input v-model="form.volumeL" class="input" type="number" min="0" step="any" /></label>
-            <label class="field">Ожидаемая сумма, сом<input v-model="form.amount" class="input" type="number" min="0" step="0.01" /></label>
-          </div>
           <div v-else-if="editor === 'pilot'" class="formgrid">
             <CrmSelectField v-model="form.crop" label="Культура" :options="db.optionsFor('crops', 'pilots', 'crop')" list-key="crops" />
             <label class="field">Площадь, га<input v-model="form.area" class="input" type="number" min="0" step="any" /></label>
@@ -529,7 +576,7 @@ function skuChanged(line) {
             <label class="field">Дата старта<input v-model="form.date" class="input" type="date" /></label>
             <label class="field full">Цель пилота<input v-model="form.goal" class="input" /></label>
           </div>
-          <div v-else-if="editor === 'quote'" class="quote-form">
+          <div v-else-if="editor === 'quote' || editor === 'deal'" class="quote-form">
             <p v-if="checkingStock" role="status">Проверяем остатки готовой продукции…</p>
             <p v-if="stockError" role="alert">{{ stockError }} <button type="button" class="btn slim" @click="refreshStock">Повторить</button></p>
             <div v-for="(line, index) in form.items" :key="index" class="quote-line">
@@ -542,13 +589,23 @@ function skuChanged(line) {
             </div>
             <div class="actionbar quote-total">
               <button type="button" class="btn slim ghost" @click="form.items.push({ sku: '', packs: 1, price: '' })">＋ Товар</button>
-              <strong>{{ money(quoteTotal) }}</strong>
+              <strong>Итого {{ money(quoteTotal) }}</strong>
             </div>
-            <div class="formgrid">
+            <div v-if="editor === 'quote'" class="formgrid">
               <label class="field">Дата предложения<input v-model="form.date" class="input" type="date" /></label>
               <label class="field">Срок оплаты<input v-model="form.paymentDue" class="input" type="date" /></label>
               <label class="field full">Условия<textarea v-model="form.terms" class="textarea" rows="2" /></label>
             </div>
+          </div>
+          <div v-else-if="editor === 'sendQuote'" class="formgrid">
+            <label class="field">Канал<select v-model="sendChannel" class="select" @change="fillRecipient">
+              <option value="whatsapp">WhatsApp</option><option value="telegram">Telegram</option>
+            </select></label>
+            <label class="field">Получатель<input v-model.trim="sendAddress" class="input" required /></label>
+            <p class="full sale-note">{{ quoteText(quote) }}</p>
+            <button type="button" class="btn slim" @click="copyQuote">Скопировать для другого канала</button>
+            <button type="button" class="btn slim" :disabled="sendingQuote" @click="recordExternalSending">Уже отправлено другим способом</button>
+            <button type="button" class="btn slim" :disabled="sendingQuote" @click="skipSending">Пропустить отправку</button>
           </div>
           <div v-else-if="editor === 'shipment'" class="formgrid">
             <label class="field">Плановая дата<input v-model="form.planDate" class="input" type="date" /></label>
@@ -562,12 +619,12 @@ function skuChanged(line) {
           </div>
           <div v-else-if="editor === 'followup'" class="formgrid">
             <label class="field full">Что нужно сделать<input v-model.trim="form.result" class="input" required /></label>
-            <CrmSelectField v-model="form.owner" label="Ответственный" :options="db.optionsFor('owners', 'tasks', 'owner')" list-key="owners" />
+            <CrmSelectField v-if="ui.role === 'director'" v-model="form.owner" label="Ответственный" :options="db.optionsFor('owners', 'tasks', 'owner')" list-key="owners" />
             <label class="field">Срок<input v-model="form.due" class="input" type="date" /></label>
           </div>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>
           <div class="actionbar form-actions">
-            <button type="submit" class="btn primary" :disabled="savingEditor || creatingQuoteItems.size > 0">{{ editor === 'quote' ? 'Сохранить черновик' : 'Сохранить' }}</button>
+            <button type="submit" class="btn primary" :disabled="savingEditor || sendingQuote || creatingQuoteItems.size > 0">{{ editor === 'sendQuote' ? 'Отправить КП' : editor === 'quote' ? 'Сохранить черновик' : 'Сохранить' }}</button>
             <button type="button" class="btn ghost" @click="closeEditor">Отмена</button>
           </div>
         </form>
@@ -608,7 +665,7 @@ function skuChanged(line) {
           <details v-if="journey.history?.length" class="support-item">
             <summary>История</summary>
             <ul>
-              <li v-for="entry in journey.history" :key="entry.ts + entry.text">{{ entry.text }} <span class="mini">{{ day(entry.ts) }}</span></li>
+              <li v-for="entry in journey.history" :key="entry.ts + entry.text">{{ readableHistory(entry.text) }} <span class="mini">{{ day(entry.ts) }}</span></li>
             </ul>
           </details>
         </section>

@@ -1721,7 +1721,27 @@ def _sales_scope(request, state):
     return SalesScope(state, request.state.user, profile.get("name"))
 
 
+def _task_visible(request, task):
+    if request.state.role == "director" or task is None:
+        return True
+    profile = users.get(request.state.user) or {}
+    owners = {value for value in (request.state.user, profile.get("name")) if value}
+    return task.get("owner") in owners
+
+
+def _scoped_crm_state(request, state):
+    scope = _sales_scope(request, state)
+    result = scope.filter(state) if scope else state
+    if request.state.role != "director":
+        profile = users.get(request.state.user) or {}
+        owners = {value for value in (request.state.user, profile.get("name")) if value}
+        result["tasks"] = [row for row in result["tasks"] if row.get("owner") in owners]
+    return result
+
+
 def _check_sales_record(conn, request, coll, rid):
+    if coll == "tasks" and not _task_visible(request, crm.get_record(conn, coll, rid)):
+        raise HTTPException(404, "Задача не найдена.")
     if request.state.role != "sales":
         return
     scope = _sales_scope(request, crm.get_state(conn))
@@ -1733,9 +1753,7 @@ def _check_sales_record(conn, request, coll, rid):
 def crm_state(request: Request):
     """Полный снимок CRM-данных для первичной загрузки фронтенда."""
     with closing(store.connect()) as conn:
-        state = crm.get_state(conn)
-        scope = _sales_scope(request, state)
-        return scope.filter(state) if scope else state
+        return _scoped_crm_state(request, crm.get_state(conn))
 
 
 def _editable_crm_options(role: str) -> set[str]:
@@ -1810,6 +1828,11 @@ def crm_put_state(body: dict, request: Request):
             raise HTTPException(403, f"Роль не может изменять таблицу «{coll}»")
     try:
         with closing(store.connect()) as conn:
+            for row in body.get("tasks") or []:
+                if isinstance(row, dict):
+                    _check_sales_record(conn, request, "tasks", str(row.get("id") or ""))
+                    if not row.get("_delete") and not _task_visible(request, row):
+                        raise HTTPException(403, "Задачу можно назначить только себе.")
             scope = _sales_scope(request, crm.get_state(conn)) if role == "sales" else None
             if scope:
                 for coll in crm.COLLECTIONS:
@@ -1819,8 +1842,7 @@ def crm_put_state(body: dict, request: Request):
                             if not scope.permits(coll, existing) or (coll != "farms" and not row.get("_delete") and not scope.permits(coll, row)):
                                 raise HTTPException(403, "Запись относится к недоступному клиенту.")
             state = crm.put_state(conn, body, actor=request.state.user)
-            scope = _sales_scope(request, state) if scope else None
-            return scope.filter(state) if scope else state
+            return _scoped_crm_state(request, state)
     except crm.ConflictError as e:
         raise _crm_conflict(e)
     except ValueError as e:
@@ -1920,6 +1942,7 @@ def crm_journey_process(journey_id: str, request: Request):
         proc = crm.build_process(conn, journey_id)
     if not proc:
         raise HTTPException(404, "Маршрут не найден")
+    proc["tasks"] = [task for task in proc.get("tasks", []) if _task_visible(request, task)]
     return proc
 
 
@@ -1927,9 +1950,8 @@ def crm_journey_process(journey_id: str, request: Request):
 def crm_list(coll: str, request: Request):
     _check_coll(coll)
     with closing(store.connect()) as conn:
-        if request.state.role == "sales":
-            state = crm.get_state(conn)
-            return {"items": _sales_scope(request, state).filter(state)[coll]}
+        if request.state.role == "sales" or (coll == "tasks" and request.state.role != "director"):
+            return {"items": _scoped_crm_state(request, crm.get_state(conn))[coll]}
         return {"items": crm.list_records(conn, coll)}
 
 
@@ -1952,6 +1974,15 @@ def crm_import(coll: str, body: dict, request: Request):
         _require_crm_admin(request)
     try:
         with closing(store.connect()) as conn:
+            if coll == "tasks" and request.state.role != "director":
+                for row in records:
+                    if not isinstance(row, dict):
+                        continue
+                    rid = str(row.get("id") or "")
+                    current = crm.get_record(conn, "tasks", rid)
+                    _check_sales_record(conn, request, "tasks", rid)
+                    if not _task_visible(request, {**(current or {}), **row}):
+                        raise HTTPException(403, "Задачу можно назначить только себе.")
             if request.state.role == "sales":
                 scope = _sales_scope(request, crm.get_state(conn))
                 for row in records:
@@ -1982,6 +2013,8 @@ def crm_wipe(coll: str, request: Request):
 @app.post("/api/crm/{coll}", status_code=201)
 def crm_create(coll: str, body: dict, request: Request):
     _check_coll(coll)
+    if coll == "tasks" and not _task_visible(request, body):
+        raise HTTPException(403, "Задачу можно назначить только себе.")
     try:
         with closing(store.connect()) as conn:
             if request.state.role == "sales" and coll != "farms":
@@ -2000,6 +2033,8 @@ def crm_update(coll: str, rid: str, body: dict, request: Request):
     try:
         with closing(store.connect()) as conn:
             _check_sales_record(conn, request, coll, rid)
+            if coll == "tasks" and "owner" in body and not _task_visible(request, body):
+                raise HTTPException(403, "Задачу можно назначить только себе.")
             result = crm.upsert(conn, coll, body, rid, merge=True, require_existing=True, actor=request.state.user)
     except crm.ConflictError as e:
         raise _crm_conflict(e)

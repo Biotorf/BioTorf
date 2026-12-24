@@ -1,7 +1,7 @@
 <script setup>
 import {
   BookOpen, Boxes, ChartNoAxesColumn, CircleHelp, ClipboardCheck,
-  Flower2, House, Image, Inbox, Megaphone, Table2, TrendingUp, Users,
+  Flower2, Package, House, Image, Inbox, Megaphone, Table2, TrendingUp, Users,
 } from 'lucide-vue-next';
 import ServerStatusDot from '@/components/ui/ServerStatusDot.vue';
 import { computed } from 'vue';
@@ -19,6 +19,7 @@ const primary = [
   ['journey', TrendingUp, navigationGroups.journey.label],
   ['tasks', ClipboardCheck, navigationGroups.tasks.label],
   ['warehouse', Boxes, navigationGroups.warehouse.label],
+  ['products', Package, 'Каталог товаров'],
 ];
 const extra = [
   ['pilots', Flower2, 'Агрономия'], ['registry', Table2, 'Все таблицы'], ['analytics', ChartNoAxesColumn, 'Аналитика'],

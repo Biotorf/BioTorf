@@ -13,11 +13,7 @@ const db = useDbStore();
 const trainingActive = inject('trainingActive', ref(false));
 const { canEditCollection } = usePermissions();
 const { day } = useFormatters();
-function batchDate(value) {
-  if (!value) return '';
-  const time = String(value).match(/[T ](\d{2}:\d{2})/)?.[1];
-  return [day(value.slice(0, 10)), time].filter(Boolean).join(' ');
-}
+const batchDate = (value) => value ? day(String(value).slice(0, 10)) : '';
 const rowOpen = ref(null);
 const syncing = ref(true);
 const syncError = ref('');

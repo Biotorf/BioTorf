@@ -1,3 +1,4 @@
+from types import SimpleNamespace
 import sqlite3
 import unittest
 from unittest.mock import patch
@@ -95,3 +96,15 @@ class EmailInboxTest(unittest.TestCase):
         delivered = crm.upsert(self.conn, "shipments", {**shipment, "received": True, "status": "Получено клиентом"})
         self.assertTrue(delivered["received"])
         self.assertEqual(inventory.get_state(self.conn, warehouse_type=catalog.FINISHED)["balances"][0]["onHand"], "0")
+
+
+    def test_only_director_sees_every_crm_task(self):
+        crm.upsert(self.conn, "tasks", {"id": "T1", "owner": "Первый"})
+        crm.upsert(self.conn, "tasks", {"id": "T2", "owner": "Второй"})
+        request = SimpleNamespace(state=SimpleNamespace(user="first", role="operations"))
+        with patch.object(users, "get", return_value={"name": "Первый"}):
+            state = main._scoped_crm_state(request, crm.get_state(self.conn))
+        self.assertEqual([task["id"] for task in state["tasks"]], ["T1"])
+        request.state.role = "director"
+        state = main._scoped_crm_state(request, crm.get_state(self.conn))
+        self.assertEqual({task["id"] for task in state["tasks"]}, {"T1", "T2"})

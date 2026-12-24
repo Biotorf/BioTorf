@@ -5,7 +5,7 @@ export const navigationGroups = {
   },
   warehouse: {
     label: 'Склад и производство',
-    views: [['warehouse', 'Склад'], ['shipments', 'Поставки и отгрузки'], ['production', 'Производство'], ['products', 'Каталог']],
+    views: [['warehouse', 'Склад'], ['shipments', 'Поставки и отгрузки'], ['production', 'Производство']],
   },
   tasks: {
     label: 'Задачи',

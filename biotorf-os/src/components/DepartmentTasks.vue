@@ -10,7 +10,7 @@ const { canEditCollection } = usePermissions();
 const departments = { production: 'Производство', marketing: 'Маркетинг', sales: 'Отдел продаж' };
 const statuses = { new: 'К исполнению', working: 'В работе', blocked: 'Задержка', done: 'Выполнена', cancelled: 'Отменена' };
 const closed = (task) => ['done', 'cancelled'].includes(task.status);
-const dateFormat = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Bishkek', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' });
+const dateFormat = new Intl.DateTimeFormat('ru-RU', { timeZone: 'Asia/Bishkek', dateStyle: 'short' });
 const toDeadline = (value) => value + ':00+06:00';
 const inputDate = (value) => new Date(Date.parse(value) + 6 * 3600 * 1000).toISOString().slice(0, 16);
 const statusKeys = (task) => Object.keys(statuses).filter((key) => key !== 'cancelled' || task.canAssign);
@@ -204,9 +204,9 @@ async function save() {
       </div>
       <div class="table-wrap">
         <table class="table">
-          <thead><tr><th>Задача</th><th>Ответственный / исполнитель</th><th>Срок</th><th>Статус и прогресс</th><th>Действия</th></tr></thead>
+          <thead><tr><th>Задача</th><th>Ответственный / исполнитель</th><th>Срок</th><th>Статус и прогресс</th></tr></thead>
           <tbody>
-            <tr v-for="task in rows" :key="task.id">
+            <tr v-for="task in rows" :key="task.id" class="clickrow" tabindex="0" @click="!busy && openEdit(task)" @keydown.enter.self="!busy && openEdit(task)">
               <td>
                 <strong>{{ task.title }}</strong>
                 <div v-for="item in task.items" :key="item.productId" class="mini">
@@ -218,9 +218,8 @@ async function save() {
                 <div v-else-if="task.completedAt && Date.parse(task.completedAt) > Date.parse(task.deadline)" class="mini">Выполнена с опозданием</div>
               </td>
               <td>{{ statuses[task.status] }} · {{ task.progress }}%<div v-if="task.note" class="mini">{{ task.note }}</div></td>
-              <td><button type="button" class="btn slim" :disabled="busy" @click="openEdit(task)">{{ closed(task) ? 'Открыть' : 'Открыть задачу' }}</button></td>
             </tr>
-            <tr v-if="!rows.length"><td colspan="5">Задач по этому фильтру нет.</td></tr>
+            <tr v-if="!rows.length"><td colspan="4">Задач по этому фильтру нет.</td></tr>
           </tbody>
         </table>
       </div>

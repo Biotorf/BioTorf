@@ -20,7 +20,7 @@ DEPARTMENTS = {
     "marketing": {"marketing"},
     "sales": {"sales_head", "sales", "dispatcher"},
 }
-MANAGEMENT = {"director", "operations"}
+MANAGEMENT = {"director"}
 Status = Literal["new", "working", "blocked", "done", "cancelled"]
 
 

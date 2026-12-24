@@ -12,7 +12,7 @@ def confirm_order(tx, source, source_id, *, actor):
     if source == "journeys":
         journey = crm.get_record(tx, "journeys", source_id)
         quote = journey and crm.get_record(tx, "quotes", journey.get("quoteId"))
-        if not quote or quote.get("status") not in {"Отправлено", "Принят"}:
+        if not quote or quote.get("status") not in {"Отправлено", "Принят", "Отправка пропущена"}:
             raise ValueError("Сначала отправьте коммерческое предложение.")
         existing = crm.get_record(tx, "orders", journey.get("orderId")) or next(
             (row for row in crm.list_records(tx, "orders") if row.get("quoteId") == quote["id"]), None)

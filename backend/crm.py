@@ -54,6 +54,7 @@ OPTION_LIST_TABLES = {
     "products": ("orders", "production"),
     "priorities": ("tasks",),
     "methods": ("payments",),
+    "currencies": ("invoices",),
     "applicationMethods": ("applications",),
     "categories": ("skus", "knowledge"),
     "suppliers": ("logistics",),

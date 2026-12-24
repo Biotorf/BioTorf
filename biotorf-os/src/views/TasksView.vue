@@ -1,4 +1,5 @@
 <script setup>
+import { useFormatters } from '@/composables/useFormatters';
 import { REF_KINDS, statusOptions } from '@/data/crmFields';
 import CrmDataTable from '@/components/CrmDataTable.vue';
 // «Задачи» (руководство v0.9 §7): реестр поручений — исполнитель, срок, статус.
@@ -21,13 +22,25 @@ const db = useDbStore();
 const ui = useUiStore();
 const { canEditCollection } = usePermissions();
 
+const { day } = useFormatters();
+const layout = ref('cards');
+const scope = ref('mine');
+const mine = (task) => [ui.login, ui.name].filter(Boolean).includes(task.owner);
+const visible = computed(() => db.tasks.filter((task) => ui.role === 'director' && scope.value === 'all' || mine(task)));
+function clientName(task) {
+  const linked = db.data[REF_KINDS[task.refKind]]?.find((row) => row.id === task.refId);
+  return db.farmById(task.farmId || linked?.farmId || (task.refKind === 'farm' && task.refId))?.name || '—';
+}
+function openTask(task) {
+  rowModal.value = { coll: 'tasks', record: task };
+}
 const STATUS_OPTIONS = computed(() => ['Все', ...statusOptions('tasks', db.tasks)]);
 const statusFilter = ref('Все');
 const onlyLate = ref(false);
 const closed = (task) => ['Выполнена', 'Отменена'].includes(task.status);
 
 const tasks = computed(() =>
-  db.tasks
+  visible.value
     .filter((t) => statusFilter.value === 'Все' || t.status === statusFilter.value)
     .filter((t) => !onlyLate.value || (!closed(t) && isLate(t.due)))
     .filter((t) => {
@@ -37,13 +50,13 @@ const tasks = computed(() =>
     })
 );
 
-const lateCount = computed(() => db.lateTasks.length);
+const lateCount = computed(() => visible.value.filter((task) => !closed(task) && isLate(task.due)).length);
 
 function newTask(kind = null, id = null, followUp = false) {
   if (!canEditCollection('tasks')) return;
   const collection = Object.hasOwn(REF_KINDS, kind) ? REF_KINDS[kind] : null;
   const linked = collection && id ? db.data[collection]?.find((row) => row.id === id) : null;
-  const initialValues = { owner: linked?.owner || ui.name, priority: 'Средний', status: 'Открыта' };
+  const initialValues = { owner: ui.role === 'director' ? linked?.owner || ui.name || ui.login : ui.login || ui.name, priority: 'Средний', status: 'Открыта' };
   if (collection && id) Object.assign(initialValues, { refKind: kind, refId: id });
   if (kind === 'lead' && !followUp) initialValues.due = linked?.next || '';
   rowModal.value = { coll: 'tasks', initialValues, followUp };
@@ -94,12 +107,21 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', readTaskRoute));
       <BackendBadge collection="tasks" />
       </div>
         <div class="actionbar" style="margin-top:10px">
-          <button class="btn slim" @click="importColl = 'tasks'" title="Загрузить задачи из CSV/JSON">⇪ Импорт</button>
+          <button v-if="ui.role === 'director'" class="btn slim" @click="importColl = 'tasks'" title="Загрузить задачи из CSV/JSON">⇪ Импорт</button>
           <button v-if="canEditCollection('tasks')" class="btn primary slim" data-tour="tasks-create" @click="newTask()">＋ Создать задачу</button>
         </div></div>
 
     <DepartmentTasks />
-    <h2>Задачи CRM и напоминания</h2>
+    <h2>{{ scope === 'all' ? 'Все задачи' : 'Мои задачи' }}</h2>
+    <div class="actionbar task-options">
+      <template v-if="ui.role === 'director'">
+        <button type="button" class="btn slim" :aria-pressed="scope === 'mine'" @click="scope = 'mine'">Мои задачи</button>
+        <button type="button" class="btn slim" :aria-pressed="scope === 'all'" @click="scope = 'all'">Все задачи</button>
+      </template>
+      <button type="button" class="btn slim" :aria-pressed="layout === 'cards'" @click="layout = 'cards'">Карточки</button>
+      <button type="button" class="btn slim" :aria-pressed="layout === 'table'" @click="layout = 'table'">Таблица</button>
+    </div>
+    <button v-if="rowModal" type="button" class="btn slim" @click="closeEditor">← Вернуться к списку</button>
 
     <CrmRowModal
       v-if="rowModal"
@@ -118,21 +140,28 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', readTaskRoute));
       <label class="mini" style="display:flex;align-items:center;gap:6px"><input type="checkbox" v-model="onlyLate" /> только просроченные</label>
     </div>
 
-    <section class="panel">
-      <CrmDataTable coll="tasks" :rows="tasks" empty="Задач нет.">
-        <template #actions="{ row: t }">
-          <button class="btn slim ghost" @click="ui.openRecord('task', t.id)">Открыть</button>
-          <button v-if="!closed(t)" class="btn slim ghost" @click="db.updateTask(t.id, { status: 'Выполнена' })">Выполнить</button>
-          <button class="btn slim ghost" @click="rowModal = { coll: 'tasks', record: t }">Изменить</button>
-        </template>
+    <section v-if="layout === 'table'" class="panel">
+      <CrmDataTable coll="tasks" :rows="tasks" :columns="['farmId', 'title', 'due', 'status', 'owner']"
+        :open-row="openTask" empty="Задач нет.">
+        <template #farmId="{ row }">{{ clientName(row) }}</template>
       </CrmDataTable>
     </section>
+    <div v-else-if="tasks.length" class="task-cards">
+      <button v-for="task in tasks" :key="task.id" type="button" class="panel task-card" @click="openTask(task)">
+        <span v-if="clientName(task) !== '—'" class="mini">{{ clientName(task) }}</span>
+        <strong>{{ task.title }}</strong>
+        <span class="mini">{{ task.status }} · {{ task.due ? day(String(task.due).slice(0, 10)) : 'Без срока' }}</span>
+      </button>
+    </div>
+    <p v-else class="empty">Задач нет.</p>
 
     <CrmImportModal v-if="importColl" :coll="importColl" @close="importColl = ''" />
   </div>
 </template>
 
 <style scoped>
-.row-click { cursor: pointer; }
-.row-click:hover td { background: rgba(31, 122, 63, 0.06); }
+.task-options { margin-block: 10px; }
+.task-options [aria-pressed="true"] { background: var(--accent-soft); color: var(--accent-ink); }
+.task-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.task-card { display: grid; gap: 6px; text-align: start; color: var(--ink); }
 </style>

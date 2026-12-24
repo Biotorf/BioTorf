@@ -28,8 +28,8 @@ const SCHEMAS = {
 export const COLL_RU = {
   farms: 'Клиенты', leads: 'Лиды', deals: 'Сделки', orders: 'Заказы',
   invoices: 'Счета', payments: 'Платежи', shipments: 'Отгрузки', tasks: 'Задачи',
-  contacts: 'Контакты', skus: 'Товары (SKU)', warehouse: 'Склад', production: 'Производство',
-  pilots: 'Пилоты', quotes: 'КП', journeys: 'Маршруты клиентов', knowledge: 'База знаний',
+  contacts: 'Контакты', skus: 'Каталог товаров', warehouse: 'Склад', production: 'Производство',
+  pilots: 'Пилоты', quotes: 'КП', journeys: 'Сквозные продажи', knowledge: 'База знаний',
   clientNotes: 'Заметки клиентов', applications: 'Обработки', clientDocs: 'Документы клиентов',
   logistics: 'Поставки и выгрузки',
   media: 'Медиа', social: 'Соцсети',
@@ -41,24 +41,24 @@ export const FIELD_RU = {
   company: 'Компания', region: 'Регион', source: 'Источник', owner: 'Ответственный',
   status: 'Статус', next: 'Следующее действие', notes: 'Заметки', type: 'Тип',
   crop: 'Культура', area: 'Площадь', title: 'Название / тема', farmId: 'Клиент',
-  stage: 'Этап', volumeL: 'Объём, л', amount: 'Сумма', number: 'Номер', dealId: 'Сделка (ID)',
+  stage: 'Этап', volumeL: 'Объём, л', amount: 'Сумма', number: 'Номер', dealId: 'Сделка',
   date: 'Дата', orderId: 'Заказ', invoiceId: 'Счёт', paid: 'Оплачен (да/нет)',
   method: 'Способ оплаты', comment: 'Комментарий', transport: 'Транспорт', driver: 'Водитель',
   plate: 'Гос. номер', route: 'Маршрут', due: 'Срок', priority: 'Приоритет',
-  refKind: 'Связь · тип', refId: 'Связь · ID', role: 'Должность', email: 'E-mail',
+  refKind: 'Тип связанной записи', refId: 'Связанная запись', role: 'Должность', email: 'E-mail',
   primary: 'Основной контакт', sku: 'Товар', category: 'Категория', unit: 'Ед. изм.',
   price: 'Цена', stock: 'Остаток', batch: 'Партия', qty: 'Количество', location: 'Локация',
   expiry: 'Срок годности', product: 'Продукт', shift: 'Смена', operator: 'Оператор',
-  startDate: 'Начало', endDate: 'Окончание', result: 'Результат', leadId: 'Лид (ID)',
+  startDate: 'Начало', endDate: 'Окончание', result: 'Результат', leadId: 'Заявка',
   tags: 'Теги', text: 'Текст', url: 'Ссылка', tag: 'Метка', platform: 'Платформа',
   stockType: 'Тип товара', components: 'Компоненты рецептуры',
   line: 'Линейка', pack: 'Фасовка, л', recipe: 'Рецептура', reserved: 'Резерв', warehouse: 'Склад',
-  lot: 'Номер лота', nextCheck: 'Следующий контроль', pilotId: 'Пилот',
+  lot: 'Номер партии', nextCheck: 'Следующий контроль', pilotId: 'Пилот',
   kind: 'Вид записи', consent: 'Согласие на публикацию', note: 'Примечание',
   journeyId: 'Маршрут клиента', quoteId: 'КП', shipmentId: 'Отгрузка',
   items: 'Позиции', terms: 'Условия', total: 'Итого', planDate: 'Плановая дата',
   carrier: 'Перевозчик', vehicle: 'Автомобиль', received: 'Получено',
-  ts: 'Дата и время', dose: 'Дозировка', qualification: 'Квалификация', history: 'История',
+  ts: 'Дата и время', dose: 'Дозировка', qualification: 'Данные клиента', history: 'История изменений',
   party: 'Контрагент', base: 'Основание', act: 'Акт', createdAt: 'Создано',
   caption: 'Текст публикации', caseApproved: 'Кейс утверждён', public: 'Публичный материал', version: 'Версия',
   packs: 'Количество', skuId: 'Товар', sum: 'Сумма', liters: 'Объём, л',
@@ -110,6 +110,7 @@ export function crmFields(coll, records) {
   const aliases = Object.values(legacyFields[coll] || {});
   const hidden = {
     skus: ['recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'stockType', 'stock'],
+    journeys: ['qualification'],
     production: ['recipeVersion', 'plannedPasteKg', 'plannedPowderKg', 'powderUsedKg', 'pasteUsedKg',
       'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'supplyId'],
     logistics: ['receiptStatus', 'depletedReceiptItems', 'stockEventId', 'receiptModel'],
@@ -124,7 +125,7 @@ export function crmValue(coll, record, key) {
 }
 
 export function crmTitle(record) {
-  return record.name || record.title || record.number || record.num || record.id;
+  return record.name || record.title || record.number || record.num || 'Запись без названия';
 }
 
 export function crmReferences(coll, record) {
@@ -137,6 +138,7 @@ export function crmReferences(coll, record) {
 }
 
 export function crmFieldLabel(coll, key) {
+  if (key === 'sentVia') return 'Канал отправки';
   if (coll === 'skus' && key === 'type') return 'Тип товара';
   if (coll === 'farms' && key === 'name') return 'Имя или название';
   if (coll === 'farms' && key === 'type') return 'Тип клиента';
@@ -180,9 +182,21 @@ export function statusOptions(coll, records, additional = []) {
     .filter((value) => typeof value === 'string' && value.trim()))];
 }
 
+export function readableHistory(text) {
+  return String(text || '').replace(/\b[A-Z]+-[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}\b/gi, '').replace(/\s{2,}/g, ' ').trim();
+}
+
 export function crmDisplayValue(value) {
   if (value == null || value === '') return '—';
   if (typeof value === 'boolean') return value ? 'Да' : 'Нет';
-  if (typeof value === 'object') return JSON.stringify(value);
+  if (Array.isArray(value)) return value.map((row) => {
+    if (row && typeof row === 'object') return readableHistory(row.text || row.name || row.title || row.number);
+    return String(row ?? '');
+  }).filter(Boolean).join(' · ') || '—';
+  if (typeof value === 'object') return value.name || value.title || value.number || '—';
+  const labels = { RAW: 'Сырьё', FINISHED: 'Готовая продукция', raw: 'Сырьё', finished: 'Готовая продукция',
+    'Квалификация': 'Данные клиента', 'Квалифицирован': 'Данные подтверждены', packaging: 'Упаковка', kg: 'кг', pcs: 'шт.', l: 'л', pending: 'Ожидает проведения',
+    posted: 'Проведено', reversed: 'Сторнировано', draft: 'Черновик', cancelled: 'Отменён', sent: 'Отправлено' };
+  if (Object.hasOwn(labels, value)) return labels[value];
   return String(value);
 }

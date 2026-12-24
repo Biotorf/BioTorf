@@ -20,7 +20,7 @@ const rec = computed(() => {
 const fields = computed(() => {
   if (!rec.value) return [];
   const types = { due: 'date', next: 'date', amount: 'number', area: 'number' };
-  return ['name', 'title', 'number', 'stage', 'status', 'owner', 'due', 'next', 'amount', 'area', 'phone', 'priority']
+  return ['name', 'title', 'number', 'stage', 'status', 'owner', 'due', 'next', 'amount', 'total', 'area', 'phone', 'priority']
     .filter((key) => key in rec.value && !(key === 'stage' && props.kind === 'deal' && rec.value.journeyId))
     .map((key) => [key, crmFieldLabel(REF_KINDS[props.kind], key), types[key]]);
 });
@@ -53,8 +53,8 @@ function openRef() {
   <div v-if="rec">
     <div class="client-hero">
       <div>
-        <div class="mini">{{ TITLES[kind] }} · {{ id }}</div>
-        <h3>{{ rec.title || rec.name || rec.number || id }}</h3>
+        <div class="mini">{{ TITLES[kind] }}</div>
+        <h3>{{ rec.title || rec.name || rec.number || TITLES[kind] }}</h3>
       </div>
       <button v-if="(rec.farmId || rec.journeyId)" class="btn slim ghost" @click="openRef">Связанный объект →</button>
     </div>
@@ -71,6 +71,19 @@ function openRef() {
       </div>
     </div>
 
+    <section v-if="!editing && ['quote', 'deal'].includes(kind) && rec.items?.length" class="panel">
+      <h3>Товары</h3>
+      <table class="table">
+        <thead><tr><th>Товар</th><th>Количество</th><th>Цена</th><th>Сумма</th></tr></thead>
+        <tbody>
+          <tr v-for="(item, index) in rec.items" :key="index">
+            <td>{{ item.name || 'Товар' }}</td><td>{{ item.packs ?? item.qty }} шт.</td>
+            <td>{{ item.price }} сом</td><td>{{ item.sum ?? Number(item.price) * Number(item.packs ?? item.qty) }} сом</td>
+          </tr>
+        </tbody>
+        <tfoot><tr><th colspan="3">Итого</th><td>{{ rec.total ?? rec.amount }} сом</td></tr></tfoot>
+      </table>
+    </section>
     <div class="actionbar" style="margin-top:14px;display:flex;gap:8px;flex-wrap:wrap">
       <button v-if="!editing" class="btn ghost slim" @click="startEdit">Редактировать</button>
       <template v-else>
@@ -81,7 +94,7 @@ function openRef() {
     </div>
 
     <div class="actionbar" style="margin-top:16px">
-      <button class="btn ghost slim" @click="ui.closeModal()">К списку</button>
+      <button class="btn ghost slim" @click="ui.closeModal()">← Назад</button>
     </div>
   </div>
   <div v-else class="empty">Запись не найдена</div>

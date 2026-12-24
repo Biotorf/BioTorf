@@ -18,6 +18,7 @@ export const DEFAULT_LISTS = {
   unitPack: ['5 л', '10 л', '200 мл', '1 л'],
   locations: ['склад А', 'склад Б'],
   transport: [], drivers: [], carriers: [], plates: [], shifts: [], operators: [], platforms: [],
+  currencies: ['KGS', 'USD', 'EUR', 'RUB', 'KZT', 'UZS'],
   products: [], priorities: [], methods: [], applicationMethods: [], categories: [], suppliers: [],
   lines: ['AGRO', 'HOME'], documentTypes: [],
 };

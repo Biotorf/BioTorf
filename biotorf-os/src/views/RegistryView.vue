@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useDbStore } from '@/stores/db';
 import { useUiStore } from '@/stores/ui';
 import { usePermissions } from '@/composables/usePermissions';
-import { COLL_RU, crmFieldLabel, crmDisplayValue, REF_FIELD, REF_KINDS, crmFields, crmReferences, crmTitle, crmValue } from '@/data/crmFields';
+import { FIELD_RU, readableHistory, COLL_RU, crmFieldLabel, crmDisplayValue, REF_FIELD, REF_KINDS, crmFields, crmReferences, crmTitle, crmValue } from '@/data/crmFields';
 import CrmDataTable from '@/components/CrmDataTable.vue';
 import CrmRowModal from '@/components/CrmRowModal.vue';
 import LogisticsDocEditor from '@/components/forms/LogisticsDocEditor.vue';
@@ -31,7 +31,7 @@ const recordIndex = computed(() => Object.fromEntries(collections.map((table) =>
 ])));
 const referenceFields = computed(() => fields.value.filter((key) => key in REF_FIELD || key === 'refId'));
 const records = computed(() => rowsByTable.value[coll.value]);
-const fields = computed(() => crmFields(coll.value, records.value));
+const fields = computed(() => crmFields(coll.value, records.value).filter((key) => Object.hasOwn(FIELD_RU, key) && !['id', 'refId', 'refKind'].includes(key)));
 const matches = computed(() => {
   const value = search.value.trim().toLowerCase();
   return records.value.filter((row) => !value || fields.value.some((key) =>
@@ -194,7 +194,7 @@ async function remove(row) {
       <div class="record-head">
         <h2>{{ crmTitle(record) }}</h2>
         <div class="actionbar">
-          <button v-if="coll === 'leads'" class="btn slim" @click="ui.openLeadCard(record.id)">Квалификация и процесс</button>
+          <button v-if="coll === 'leads'" class="btn slim" @click="ui.openLeadCard(record.id)">Открыть заявку</button>
           <button v-else-if="coll === 'journeys' || record.journeyId" class="btn slim" @click="ui.openJourney(record.journeyId || record.id)">Сквозной процесс</button>
           <button v-if="canWrite" class="btn slim" @click="openEditor(coll, record)">Изменить</button>
           <a v-if="supportsPhotos" class="btn slim" :href="showPhotos ? href(coll, record.id) : crmPhotoLink(coll, record.id)">
@@ -215,9 +215,12 @@ async function remove(row) {
             <template v-if="linksFor(record, key).length">
               <template v-for="link in linksFor(record, key)" :key="link.id">
                 <a v-if="link.target" :href="href(link.coll, link.id)">{{ crmTitle(link.target) }}</a>
-                <span v-else>{{ link.id }}</span>
+                <span v-else>Запись недоступна</span>
               </template>
             </template>
+            <ul v-else-if="key === 'history' && Array.isArray(record.history)">
+              <li v-for="(entry, index) in record.history" :key="index">{{ String(entry.ts || '').slice(0, 10) }} · {{ readableHistory(entry.text) }}</li>
+            </ul>
             <span v-else>{{ crmDisplayValue(crmValue(coll, record, key)) }}</span>
           </dd>
         </template>
@@ -250,7 +253,7 @@ async function remove(row) {
         <template v-if="linksFor(row, key).length">
           <template v-for="link in linksFor(row, key)" :key="link.id">
             <a v-if="link.target" :href="href(link.coll, link.id)">{{ crmTitle(link.target) }}</a>
-            <span v-else>{{ link.id }}</span>
+            <span v-else>Запись недоступна</span>
           </template>
         </template>
         <span v-else>{{ value }}</span>

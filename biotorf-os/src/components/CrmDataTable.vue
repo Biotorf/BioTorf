@@ -1,7 +1,7 @@
 <script setup>
 import { computed, nextTick, ref, watch } from 'vue';
 import { isLate, useDbStore } from '@/stores/db';
-import { crmFields, crmFieldLabel, crmValue, crmDisplayValue, crmTitle, crmDictionaryKey, REF_FIELD, REF_KINDS, LOGISTICS_KINDS } from '@/data/crmFields';
+import { crmFields, crmFieldLabel, crmValue, crmDisplayValue, crmDictionaryKey, REF_FIELD, REF_KINDS, LOGISTICS_KINDS, FIELD_RU } from '@/data/crmFields';
 import { usePermissions } from '@/composables/usePermissions';
 import StatusPill from '@/components/ui/StatusPill.vue';
 
@@ -9,11 +9,12 @@ const props = defineProps({
   coll: { type: String, required: true },
   rows: { type: Array, required: true },
   columns: { type: Array, default: null },
+  openRow: Function,
   empty: { type: String, default: 'Записей нет.' },
 });
 const db = useDbStore();
 const { canEditCollection } = usePermissions();
-const fields = computed(() => props.columns || crmFields(props.coll, props.rows).filter((key) => key !== 'id'));
+const fields = computed(() => (props.columns || crmFields(props.coll, props.rows)).filter((key) => !['id', 'refId', 'refKind'].includes(key) && (Object.hasOwn(FIELD_RU, key) || key === 'sentVia')));
 const dictionaryColumns = computed(() => {
   if (!canEditCollection(props.coll)) return {};
   return Object.fromEntries(fields.value.map((field) => [field, crmDictionaryKey(props.coll, field)])
@@ -70,15 +71,17 @@ function display(row, key) {
   if (props.coll === 'logistics' && key === 'kind' && LOGISTICS_KINDS[value]) return LOGISTICS_KINDS[value];
   const target = REF_FIELD[key] || (key === 'refId' ? REF_KINDS[row.refKind] : null);
   const linked = target && db.data[target]?.find((item) => String(item.id) === String(value));
-  if (linked) return crmTitle(linked);
+  if (linked) return linked.name || linked.title || linked.number || linked.num || '—';
   if (key === 'items' && Array.isArray(value)) {
     return value.map((item) => db.skuById(item.sku || item.skuId)?.name || item.name)
       .filter(Boolean).join(', ') || '—';
   }
   if (target && value) return '—';
-  if (key === 'date' && props.coll === 'production' && typeof value === 'string') {
-    const parts = /^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{2}:\d{2}))?/.exec(value);
-    if (parts) return [`${parts[3]}.${parts[2]}.${parts[1]}`, parts[4]].filter(Boolean).join(' ');
+  if (['date', 'due', 'next', 'planDate', 'createdAt', 'paidAt', 'receivedAt', 'expectedDate', 'startDate', 'endDate', 'nextCheck', 'paymentDue', 'expiry'].includes(key)) {
+    const parts = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(value ?? ''));
+    if (parts) return `${parts[3]}.${parts[2]}.${parts[1]}`;
+    const stamp = /^\d{10}(?:\d{3})?$/.test(String(value ?? '')) ? Number(value) : null;
+    if (stamp) return new Intl.DateTimeFormat('ru-RU', { timeZone: 'UTC' }).format(new Date(stamp < 1e12 ? stamp * 1000 : stamp));
   }
   return crmDisplayValue(value);
 }
@@ -100,27 +103,27 @@ function display(row, key) {
       <table class="table">
         <thead>
           <tr>
-            <th v-if="$slots.actions" scope="col">Действия</th>
             <th v-for="key in fields" :key="key" scope="col">
               {{ crmFieldLabel(coll, key) }}
               <button v-if="dictionaryColumns[key]" class="btn slim dictionary-plus" type="button"
                 :aria-label="`Добавить значение · ${crmFieldLabel(coll, key)}`" :aria-expanded="addition?.field === key"
                 :disabled="savingOption" @click="openAddition(key, $event)">＋</button>
             </th>
+            <th v-if="$slots.actions" scope="col">Действия</th>
           </tr>
         </thead>
         <tbody>
-          <tr v-for="row in rows" :key="row.id">
-            <td v-if="$slots.actions"><div class="row-actions"><slot name="actions" :row="row" /></div></td>
+          <tr v-for="row in rows" :key="row.id" :class="{ clickrow: openRow }" :tabindex="openRow ? 0 : undefined"
+            @click="openRow?.(row)" @keydown.enter.self="openRow?.(row)">
             <td v-for="key in fields" :key="key">
               <slot :name="key" :row="row" :value="display(row, key)">
-                <StatusPill v-if="key === 'status' && row.status" :status="row.status" />
+                <StatusPill v-if="key === 'status' && row.status" :status="coll === 'quotes' && row.status === 'Отправлено' ? (row.sentVia ? (row.deliveryPending ? 'В очереди · ' : 'Отправлено · ') + row.sentVia : 'КП отправлено') : crmDisplayValue(row.status)" />
                 <ul v-else-if="key === 'items' && Array.isArray(row.items) && row.items.length" class="items">
                   <li v-for="(item, index) in row.items" :key="index">
                     <template v-if="item && typeof item === 'object'">
-                      <span v-for="([field, value]) in Object.entries(item).filter(([field]) => field !== 'qty' || item.packs == null)" :key="field">
-                        <b>{{ crmFieldLabel(coll, field) }}</b> {{ crmDisplayValue(value) }}
-                      </span>
+                      <strong>{{ item.name || db.data.skus.find((sku) => sku.id === (item.sku || item.skuId))?.name || 'Товар' }}</strong>
+                      <span v-if="item.packs != null || item.qty != null"> · {{ item.packs ?? item.qty }} {{ item.unit || 'шт.' }}</span>
+                      <span v-if="item.sum != null || item.amount != null"> · {{ item.sum ?? item.amount }} сом</span>
                     </template>
                     <span v-else>{{ crmDisplayValue(item) }}</span>
                   </li>
@@ -129,6 +132,7 @@ function display(row, key) {
                   ((coll === 'invoices' && !row.paid) || (coll === 'tasks' && !['Выполнена', 'Отменена'].includes(row.status))) }">{{ display(row, key) }}</span>
               </slot>
             </td>
+            <td v-if="$slots.actions"><div class="row-actions"><slot name="actions" :row="row" /></div></td>
           </tr>
           <tr v-if="!rows.length"><td :colspan="fields.length + ($slots.actions ? 1 : 0)" class="empty">{{ empty }}</td></tr>
         </tbody>
