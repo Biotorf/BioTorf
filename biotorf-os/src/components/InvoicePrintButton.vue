@@ -1,4 +1,5 @@
 <script setup>
+import { packageLabel } from '@/data/stockCatalog';
 import { ref } from 'vue';
 import { useDbStore } from '@/stores/db';
 import { organizationApi } from '@/api/organizationClient';
@@ -46,7 +47,7 @@ async function print() {
       const rate = Number(item.price ?? (lineTotal != null && Number(count) > 0 ? lineTotal / count : NaN));
       const name = item.name || db.skuById(item.sku || item.skuId)?.name || item.product || item.sku || item.skuId || 'Позиция заказа';
       return `<tr><td>${index + 1}</td><td>${e(name)}</td><td class="num">${e(count)}</td>
-        <td>${e(item.unit || 'шт.')}</td><td class="num">${Number.isFinite(rate) ? e(amount.format(rate)) : '—'}</td><td class="num">${lineTotal != null || Number.isFinite(rate) ? e(amount.format(lineTotal ?? Number(count) * rate)) : '—'}</td></tr>`;
+        <td>${e(packageLabel({ ...db.skuById(item.sku || item.skuId), ...item, name }, item.unit))}</td><td class="num">${Number.isFinite(rate) ? e(amount.format(rate)) : '—'}</td><td class="num">${lineTotal != null || Number.isFinite(rate) ? e(amount.format(lineTotal ?? Number(count) * rate)) : '—'}</td></tr>`;
     }).join('') : `<tr><td>1</td><td>Оплата по счёту</td><td>1</td><td>—</td><td>${e(som(invoice.amount))}</td><td>${e(som(invoice.amount))}</td></tr>`;
     const title = `Счёт на оплату № ${invoice.number || invoice.id}`;
     const bank = [

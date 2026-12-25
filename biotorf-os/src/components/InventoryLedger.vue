@@ -1,4 +1,5 @@
 <script setup>
+import { packageLabel } from '@/data/stockCatalog';
 import { balanceWarehouseType, FINISHED, FINISHED_WAREHOUSE, isFinished, isStockFinished, RAW, RAW_WAREHOUSE, stockUnit, warehouseNames } from '@/data/stockCatalog';
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, useId, watch } from 'vue';
 import CrmSelectField from '@/components/CrmSelectField.vue';
@@ -594,7 +595,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
             <template v-for="group in visibleGroups" :key="group.key">
               <tr class="balance-main">
                 <td class="balance-name"><b>{{ labelSku(group.sku) }}</b></td>
-                <td data-label="Единица">{{ group.unit }}</td>
+                <td data-label="Единица">{{ packageLabel(db.skuById(group.sku), group.unit) }}</td>
                 <td data-label="В наличии">{{ qty(group.onHand) }}</td><td data-label="В резерве">{{ qty(group.reserved) }}</td><td data-label="Доступно"><b>{{ qty(group.available) }}</b></td>
                 <td data-label="Себестоимость, сом/ед.">{{ qty(group.avgCost) }}</td><td data-label="Стоимость остатка, сом">{{ qty(group.stockValue) }}</td>
                 <td class="balance-actions"><button type="button" class="btn slim ghost" :aria-expanded="expandedGroups.has(group.key)" @click="toggleLots(group.key)">

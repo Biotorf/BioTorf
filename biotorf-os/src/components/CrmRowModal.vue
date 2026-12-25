@@ -57,6 +57,8 @@ const unitOptions = ['шт.', 'упак.', 'л', 'кг', 'т'];
 const skuOptions = computed(() => db.skus.filter(isFinished).map((sku) => ({ value: String(sku.id), label: crmTitle(sku), searchText: sku.cardNumber })));
 const ENUM_FIELD = {
   type: () => Object.entries(stockTypes).map(([value, label]) => ({ value, label })),
+  packageType: () => [{ value: 'canister', label: 'Канистра (кан.)' },
+    { value: 'pack', label: 'Упаковка (уп.)' }, { value: 'piece', label: 'Штука (шт.)' }],
   category: () => [{ value: 'material', label: 'Материалы' }, { value: 'packaging', label: 'Тара и упаковка' }],
   inputLot: () => [...new Set(pasteBalances.value.map((row) => row.lot))],
   qcStatus: () => ['Ожидается', 'Пройден', 'Отклонён'],
@@ -212,7 +214,7 @@ const hasRecipe = computed(() => Boolean(productionItem.value?.components?.lengt
 const recipeIncludesPaste = computed(() => productionItem.value?.components?.some((row) => row.sku === 'PASTE'));
 const showExtraFields = ref(false);
 const coreFields = {
-  skus: ['name', 'type', 'category', 'unit', 'line', 'pack', 'price', 'notes'],
+  skus: ['name', 'type', 'category', 'unit', 'line', 'packageType', 'pack', 'price', 'notes'],
   production: ['date', 'sku', 'lot', 'qty', 'plannedVolumeL', 'status',
     'inputLot', 'actualQty', 'qcStatus'],
 };

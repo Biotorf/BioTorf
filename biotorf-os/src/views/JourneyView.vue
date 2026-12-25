@@ -5,7 +5,7 @@ import ConductShipmentButton from '@/components/ConductShipmentButton.vue';
 import { inventoryApi } from '@/api/inventoryClient';
 import { organizationApi } from '@/api/organizationClient';
 import { escapeHtml, printHtml } from '@/utils/spreadsheet';
-import { FINISHED, balanceWarehouseType, catalogPrice, isFinished, packLabel, stockUnit } from '@/data/stockCatalog';
+import { FINISHED, balanceWarehouseType, catalogPrice, isFinished, packageLabel, packLabel, stockUnit } from '@/data/stockCatalog';
 import { inventoryLink } from '@/utils/inventoryLink';
 import { computed, inject, reactive, onMounted, onUnmounted, ref, watch } from 'vue';
 import BackendBadge from '@/components/ui/BackendBadge.vue';
@@ -246,8 +246,9 @@ function completeSale() {
   });
 }
 
+const saleUnit = (item) => packageLabel({ ...db.skuById(item.sku || item.skuId), ...item }, item.unit);
 function quoteText(offer) {
-  const lines = (offer.items || []).map((item) => `${item.name || 'Товар'} — ${item.packs} шт. × ${money(item.price)}`);
+  const lines = (offer.items || []).map((item) => `${item.name || 'Товар'} — ${item.packs} ${saleUnit(item)} × ${money(item.price)}`);
   return [`Коммерческое предложение ${offer.number || ''}`.trim(), client.value?.name, ...lines,
     `Итого: ${money(offer.total)}`, offer.terms].filter(Boolean).join('\n');
 }
@@ -402,10 +403,10 @@ async function printQuote() {
     const seller = await organizationApi.get();
     const title = `Коммерческое предложение № ${offer.number}`;
     const rows = (offer.items || []).map((item, index) => `<tr><td>${index + 1}</td><td>${e(item.name)}</td>
-      <td>${e(packLabel(item.pack))}</td><td>${e(item.packs)}</td><td>${e(money(item.price))}</td><td>${e(money(item.sum))}</td></tr>`).join('');
+      <td>${e(packLabel(item.pack))}</td><td>${e(item.packs)} ${e(saleUnit(item))}</td><td>${e(money(item.price))}</td><td>${e(money(item.sum))}</td></tr>`).join('');
     printHtml(title, `<h1>${e(title)}</h1><p>${e(day(offer.date))}</p>
       <div class="grid"><div><b>Поставщик</b>${party(seller) || 'BioTorf'}</div><div><b>Клиент</b>${party(buyer)}</div></div>
-      <table><thead><tr><th>№</th><th>Товар</th><th>Фасовка</th><th>Кол-во, шт.</th><th>Цена</th><th>Сумма</th></tr></thead>
+      <table><thead><tr><th>№</th><th>Товар</th><th>Фасовка</th><th>Количество</th><th>Цена</th><th>Сумма</th></tr></thead>
       <tbody>${rows}</tbody><tfoot><tr><td colspan="5">Итого</td><td>${e(money(offer.total))}</td></tr></tfoot></table>
       ${offer.terms ? '<h2>Условия</h2><p>' + e(offer.terms).replaceAll('\n', '<br>') + '</p>' : ''}`, popup);
   } catch {
@@ -605,8 +606,8 @@ function skuChanged(line) {
             <div v-for="(line, index) in form.items" :key="index" class="quote-line">
               <CrmSelectField v-model="line.sku" label="Товар" :options="skuOptions" placeholder="Выберите товар" searchable required :create-collection="canEditCollection('skus') ? 'skus' : ''"
                 :create-initial="{ type: 'FINISHED' }" @busy-change="$event ? creatingQuoteItems.add(line) : creatingQuoteItems.delete(line)" @change="skuChanged(line)" />
-              <p v-if="line.sku && stockReady" class="mini quote-stock">Доступно на складе: {{ available.get(line.sku) || 0 }} шт.</p>
-              <label class="field">Упаковки<input v-model="line.packs" class="input" type="number" min="1" required /></label>
+              <p v-if="line.sku && stockReady" class="mini quote-stock">Доступно на складе: {{ available.get(line.sku) || 0 }} {{ saleUnit(line) }}</p>
+              <label class="field">Количество{{ line.sku ? ' · ' + saleUnit(line) : '' }}<input v-model="line.packs" class="input" type="number" min="1" required /></label>
               <label class="field">Цена упаковки, сом<input v-model="line.price" class="input" type="number" min="0.01" step="0.01" required /></label>
               <button v-if="form.items.length > 1" type="button" class="btn slim ghost" :aria-label="`Убрать позицию ${index + 1}`" @click="form.items.splice(index, 1)">Убрать</button>
             </div>

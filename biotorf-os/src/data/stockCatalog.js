@@ -44,3 +44,14 @@ export function catalogPrice(product) {
   return price != null && String(price).trim() !== '' && Number.isFinite(Number(price)) && Number(price) >= 0
     ? Number(price) : '';
 }
+
+export function packageLabel(product, unit = 'шт.') {
+  if (!['шт.', 'шт', 'pcs', 'штук'].includes(unit)) return unit;
+  if (product?.packageType === 'canister') return 'кан.';
+  if (product?.packageType === 'pack') return 'уп.';
+  if (product?.packageType === 'piece' || product?.type === RAW || ['raw', 'packaging'].includes(product?.stockType)) return unit;
+  const description = [product?.line, product?.name, product?.product].filter(Boolean).join(' ');
+  if (/(?:agro|агро)/iu.test(description)) return 'кан.';
+  if (/(?:home|хоум|хом)/iu.test(description)) return 'уп.';
+  return unit;
+}

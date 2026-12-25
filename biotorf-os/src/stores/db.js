@@ -402,7 +402,7 @@ export const useDbStore = defineStore('db', {
         if (!isFinished(sku) || stockUnit(sku) !== 'шт.' || !Number.isSafeInteger(packs) || packs < 1 || !Number.isFinite(price) || price <= 0 || !Number.isFinite(pack) || pack <= 0) {
           throw new Error('Для каждой позиции выберите товар с фасовкой, укажите целое количество упаковок и цену больше нуля.');
         }
-        return { sku: sku.id, name: sku.name, pack, packs, unit: 'шт.', liters: packs * pack, price, sum: Math.round(packs * price * 100) / 100 };
+        return { sku: sku.id, name: sku.name, line: sku.line, packageType: sku.packageType, pack, packs, unit: 'шт.', liters: packs * pack, price, sum: Math.round(packs * price * 100) / 100 };
       });
       if (!items.length) throw new Error('Добавьте хотя бы один товар.');
       return items;

@@ -10,7 +10,7 @@ const SCHEMAS = {
   shipments:  ['id', 'number', 'orderId', 'farmId', 'journeyId', 'date', 'planDate', 'carrier', 'vehicle', 'transport', 'driver', 'plate', 'route', 'items', 'amount', 'status', 'received'],
   tasks:      ['id', 'title', 'owner', 'due', 'priority', 'status', 'refKind', 'refId'],
   contacts:   ['id', 'farmId', 'name', 'role', 'phone', 'whatsapp', 'telegram', 'email', 'primary'],
-  skus:       ['cardNumber', 'name', 'type', 'stockType', 'components', 'line', 'pack', 'recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'status', 'category', 'unit', 'price', 'stock', 'notes'],
+  skus:       ['cardNumber', 'name', 'type', 'stockType', 'components', 'line', 'packageType', 'pack', 'recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'status', 'category', 'unit', 'price', 'stock', 'notes'],
   warehouse:  ['id', 'sku', 'batch', 'qty', 'reserved', 'unit', 'warehouse', 'expiry', 'status', 'orderId'],
   production: ['id', 'date', 'sku', 'product', 'lot', 'qty', 'unit', 'plannedVolumeL', 'recipeVersion', 'plannedPasteKg', 'plannedPowderKg', 'status', 'supplyId', 'inputLot', 'pasteUsedKg', 'powderUsedKg', 'actualQty', 'qcStatus', 'shift', 'operator', 'notes', 'orderId'],
   pilots:     ['id', 'title', 'farmId', 'dealId', 'journeyId', 'crop', 'area', 'startDate', 'endDate', 'nextCheck', 'control', 'goal', 'status', 'owner', 'result'],
@@ -52,7 +52,7 @@ export const FIELD_RU = {
   startDate: 'Начало', endDate: 'Окончание', result: 'Результат', leadId: 'Заявка',
   tags: 'Теги', text: 'Текст', url: 'Ссылка', tag: 'Метка', platform: 'Платформа',
   stockType: 'Тип товара', components: 'Компоненты рецептуры',
-  line: 'Линейка', pack: 'Фасовка', recipe: 'Рецептура', reserved: 'Резерв', warehouse: 'Склад',
+  line: 'Линейка', packageType: 'Вид упаковки', pack: 'Фасовка', recipe: 'Рецептура', reserved: 'Резерв', warehouse: 'Склад',
   lot: 'Номер партии', nextCheck: 'Следующий контроль', pilotId: 'Пилот',
   kind: 'Вид записи', consent: 'Согласие на публикацию', note: 'Примечание',
   journeyId: 'Маршрут клиента', quoteId: 'КП', shipmentId: 'Отгрузка',
@@ -195,7 +195,7 @@ export function crmDisplayValue(value) {
   }).filter(Boolean).join(' · ') || '—';
   if (typeof value === 'object') return value.name || value.title || value.number || '—';
   const labels = { RAW: 'Сырьё', FINISHED: 'Готовая продукция', raw: 'Сырьё', finished: 'Готовая продукция',
-    'Квалификация': 'Данные клиента', 'Квалифицирован': 'Данные подтверждены', packaging: 'Упаковка', kg: 'кг', pcs: 'шт.', l: 'л', pending: 'Ожидает проведения',
+    'Квалификация': 'Данные клиента', 'Квалифицирован': 'Данные подтверждены', packaging: 'Упаковка', canister: 'Канистра', pack: 'Упаковка', piece: 'Штука', kg: 'кг', pcs: 'шт.', l: 'л', pending: 'Ожидает проведения',
     posted: 'Проведено', reversed: 'Сторнировано', draft: 'Черновик', cancelled: 'Отменён', sent: 'Отправлено' };
   if (Object.hasOwn(labels, value)) return labels[value];
   return String(value);

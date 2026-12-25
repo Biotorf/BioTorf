@@ -1,4 +1,5 @@
 <script setup>
+import { packageLabel } from '@/data/stockCatalog';
 // Единый редактор объектов (руководство v0.9 §5): «Редактировать» → поля →
 // «Следующее действие» → «К списку». Охватывает основные сущности системы.
 import { ref, computed } from 'vue';
@@ -77,7 +78,7 @@ function openRef() {
         <thead><tr><th>Товар</th><th>Количество</th><th>Цена</th><th>Сумма</th></tr></thead>
         <tbody>
           <tr v-for="(item, index) in rec.items" :key="index">
-            <td>{{ item.name || 'Товар' }}</td><td>{{ item.packs ?? item.qty }} шт.</td>
+            <td>{{ item.name || 'Товар' }}</td><td>{{ item.packs ?? item.qty }} {{ packageLabel({ ...db.skuById(item.sku || item.skuId), ...item }, item.unit) }}</td>
             <td>{{ item.price }} сом</td><td>{{ item.sum ?? Number(item.price) * Number(item.packs ?? item.qty) }} сом</td>
           </tr>
         </tbody>

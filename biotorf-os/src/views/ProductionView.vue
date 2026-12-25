@@ -1,4 +1,5 @@
 <script setup>
+import { packageLabel } from '@/data/stockCatalog';
 import { computed, inject, onMounted, ref } from 'vue';
 import { useDbStore } from '@/stores/db';
 import { usePermissions } from '@/composables/usePermissions';
@@ -78,10 +79,10 @@ const rows = computed(() => source.value.filter((row) => statusFilter.value === 
           <StatusPill :status="row.status" />
         </header>
         <p class="subtitle">{{ [row.lot || row.batch, batchDate(row.date), row.orderId ? 'Под заказ' : ''].filter(Boolean).join(' · ') }}</p>
-        <p v-if="row.qty || row.plannedVolumeL"><strong>План</strong> {{ row.qty ?? '—' }} {{ row.unit || 'шт.' }} <span v-if="row.plannedVolumeL">· {{ row.plannedVolumeL }} л</span></p>
+        <p v-if="row.qty || row.plannedVolumeL"><strong>План</strong> {{ row.qty ?? '—' }} {{ packageLabel({ ...db.skuById(row.sku), ...row }, row.unit) }} <span v-if="row.plannedVolumeL">· {{ row.plannedVolumeL }} л</span></p>
         <p v-if="row.stockEventId" class="mini">{{ row.stockReversed ? 'Выпуск сторнирован' : 'Проведено · см. журнал склада' }}</p>
-        <p v-if="row.materialsCost != null" class="mini">Расход по себестоимости: {{ row.materialsCost }} сом<span v-if="row.unitCost != null"> · {{ row.unitCost }} сом за шт.</span></p>
-        <p v-if="row.actualQty != null"><strong>Выпуск</strong> {{ row.actualQty }} {{ row.unit || 'шт.' }} · {{ row.qcStatus || 'Контроль ожидается' }}</p>
+        <p v-if="row.materialsCost != null" class="mini">Расход по себестоимости: {{ row.materialsCost }} сом<span v-if="row.unitCost != null"> · {{ row.unitCost }} сом за {{ packageLabel({ ...db.skuById(row.sku), ...row }, row.unit) }}</span></p>
+        <p v-if="row.actualQty != null"><strong>Выпуск</strong> {{ row.actualQty }} {{ packageLabel({ ...db.skuById(row.sku), ...row }, row.unit) }} · {{ row.qcStatus || 'Контроль ожидается' }}</p>
         <div class="actionbar">
           <button v-if="canEditCollection('production')" class="btn slim" @click="rowOpen = { record: row }">{{ row.status === 'Завершено' ? 'Открыть партию' : 'Заполнить партию' }}</button>
           <a class="btn slim ghost" :href="crmPhotoLink('production', row.id)">Фото партии</a>

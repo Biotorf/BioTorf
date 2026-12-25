@@ -1,5 +1,5 @@
 <script setup>
-import { catalogPrice } from '@/data/stockCatalog';
+import { catalogPrice, packageLabel } from '@/data/stockCatalog';
 import { SUPPLIER_TYPE } from '@/data/clientDesk';
 import { FINISHED, FINISHED_WAREHOUSE, isFinished, PASTE, RAW, RAW_WAREHOUSE, rawCatalog, stockUnit } from '@/data/stockCatalog';
 // Редактор поставок и отгрузок.
@@ -190,10 +190,13 @@ function closeEditor() {
 }
 
 const lineSum = (it) => (Number(it.qty) || 0) * (Number(it.price) || 0);
+const displayItemUnit = (item) => isDispatch.value
+  ? packageLabel({ ...db.skuById(item.skuId), ...item }, itemUnit(item))
+  : itemUnit(item);
 const quantitiesByUnit = computed(() => {
   const quantities = new Map();
   for (const item of form.items) {
-    const unit = itemUnit(item);
+    const unit = displayItemUnit(item);
     if (unit && (item.skuId || item.name || item.material)) {
       quantities.set(unit, (quantities.get(unit) || 0) + (Number(item.qty) || 0));
     }
@@ -307,7 +310,7 @@ function actRows() {
   form.items.forEach((it, i) => {
     if (!it.name && !it.skuId) return;
     const description = it.lot ? `${it.name || 'Сырьё'} · партия ${it.lot}` : it.name || it.skuId;
-    rows.push([i + 1, description, Number(it.qty) || 0, itemUnit(it), Number(it.price) || 0, Math.round(lineSum(it))]);
+    rows.push([i + 1, description, Number(it.qty) || 0, displayItemUnit(it), Number(it.price) || 0, Math.round(lineSum(it))]);
   });
   rows.push(['', '', '', '', 'ИТОГО:', Math.round(totalPrice.value)]);
   return rows;
@@ -495,7 +498,7 @@ function exportCsv() {
             <td>
               <select v-if="isDispatch" v-model="it.unit" :aria-label="label('unit')" class="input slim-in">
                 <option v-if="it.unit && it.unit !== 'шт.'" :value="it.unit">{{ it.unit }}</option>
-                <option value="шт.">шт.</option>
+                <option value="шт.">{{ displayItemUnit({ ...it, unit: 'шт.' }) }}</option>
               </select>
               <span v-else>{{ itemUnit(it) || '—' }}</span>
             </td>
