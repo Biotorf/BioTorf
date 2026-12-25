@@ -1,4 +1,5 @@
 <script setup>
+import { catalogPrice } from '@/data/stockCatalog';
 import { inventoryApi } from '@/api/inventoryClient';
 import InvoicePrintButton from '@/components/InvoicePrintButton.vue';
 import { FINISHED, isFinished, isPackaging, isStockFinished, RAW, rawCatalog, stockType, stockTypes, stockUnit } from '@/data/stockCatalog';
@@ -187,6 +188,12 @@ const fields = computed(() => props.requisitesOnly
   ? ['id', ...requisites]
   : crmFields(props.coll, [props.record || props.initialValues]));
 const form = ref({});
+const packUnit = ref('l');
+function changePackUnit(next) {
+  const value = Number(String(form.value.pack || '').replace(',', '.'));
+  if (form.value.pack && Number.isFinite(value)) form.value.pack = String(next === 'ml' ? value * 1000 : value / 1000);
+  packUnit.value = next;
+}
 const components = ref([]);
 const pasteBalances = ref([]);
 const productionPreview = ref({ loading: false, result: null, error: '' });
@@ -242,7 +249,7 @@ function selectSku(item) {
   const sku = db.skus.find((row) => String(row.id) === String(item.sku));
   if (!sku) return;
   item.name = sku.name;
-  item.price = sku.price ?? item.price;
+  item.price = catalogPrice(sku);
   item.pack = sku.pack ?? 1;
 }
 function buildItems() {
@@ -291,6 +298,8 @@ function initForm() {
   initialItems.value = JSON.stringify(lineItems.value);
   initial = f;
   if (props.coll === 'tasks' && !props.record && ui.role !== 'director') f.owner = ui.login || ui.name;
+  packUnit.value = props.coll === 'skus' && Number(f.pack) > 0 && Number(f.pack) < 1 ? 'ml' : 'l';
+  if (packUnit.value === 'ml') f.pack = String(Number(f.pack) * 1000);
   form.value = { ...f };
 }
 watch(fields, initForm, { immediate: true });
@@ -355,12 +364,15 @@ async function save() {
       if (['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'materialsCost', 'unitCost'].includes(k) || (props.coll === 'production' && ['consumptionSnapshot', 'materialsCost', 'unitCost'].includes(k)) || (props.coll === 'skus' && k === 'stockType') || (k === 'stage' && props.coll === 'deals' && props.record?.journeyId)) continue;
       if (k === 'cardNumber' || (props.coll === 'production' && k === 'plannedVolumeL')) continue;
       let v = form.value[k];
-      if (k !== 'id' && (isEdit.value ? v === initial[k] : v === '')) continue;
+      if (k === 'pack' && props.coll === 'skus') {
+        if (v === '' && !isEdit.value) continue;
+      } else if (k !== 'id' && (isEdit.value ? v === initial[k] : v === '')) continue;
       if (referenceTable(k) && v && !referenceRows(k).some((row) => String(row.id) === v)) {
         throw new Error(`Выберите существующую запись в поле «${fieldLabel(k)}»`);
       }
       if (v !== '' && NUM_FIELDS.has(k)) {
         v = Number(String(v).trim().replace(',', '.'));
+        if (k === 'pack' && props.coll === 'skus' && packUnit.value === 'ml') v /= 1000;
         if (!Number.isFinite(v) || v < 0) throw new Error(`Введите неотрицательное число в поле «${fieldLabel(k)}»`);
         if (props.coll === 'payments' && k === 'amount' && v === 0) throw new Error('Сумма платежа должна быть больше нуля.');
       }
@@ -469,8 +481,14 @@ async function removeRecord() {
           <button type="button" class="btn slim" :disabled="busy || !!linkedDraft" @click="addLine">＋ Позиция</button>
         </fieldset>
         <div v-for="k in visibleFields" :key="k" class="field" :class="{ wide: (LONG_FIELDS.has(k) || isJsonField(k)) }">
-          <label class="fname" :for="fieldId(k)">{{ fieldLabel(k) }}</label>
-          <CrmSelectField v-if="isSelectField(k)" :id="fieldId(k)" v-model="form[k]" :label="fieldLabel(k)"
+          <label class="fname" :for="fieldId(k)">{{ k === 'pack' && coll === 'skus' ? 'Фасовка' : fieldLabel(k) }}</label>
+          <div v-if="k === 'pack' && coll === 'skus'" class="actionbar">
+            <input :id="fieldId(k)" v-model="form.pack" class="input" type="number" step="any" min="0" />
+            <select class="select" aria-label="Единица фасовки" :value="packUnit" @change="changePackUnit($event.target.value)">
+              <option value="l">л</option><option value="ml">мл</option>
+            </select>
+          </div>
+          <CrmSelectField v-else-if="isSelectField(k)" :id="fieldId(k)" v-model="form[k]" :label="fieldLabel(k)"
             hide-label searchable :always-search="coll === 'invoices' && k === 'farmId'"
             :allow-edit="k === 'farmId' && invoiceClient && canEditCollection('farms')"
             @edit-request="editSelectedClient" :placeholder="k === 'inputLot' ? 'Подобрать автоматически' : undefined" :options="selectOptions(k)" :list-key="listKeyFor(k)" :allow-create="canCreateReference(referenceTable(k))"

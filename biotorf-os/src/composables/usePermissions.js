@@ -30,11 +30,16 @@ const EDIT_RULES = {
   tasks: Object.keys(ROLES),
 };
 
+const SALES_COLLECTIONS = ['farms', 'contacts', 'clientNotes', 'clientDocs', 'leads',
+  'deals', 'journeys', 'quotes', 'orders', 'shipments', 'pilots'];
 const CRM_SPECIALTY_COLLECTIONS = {
+  sales_head: SALES_COLLECTIONS,
+  sales: SALES_COLLECTIONS,
+  dispatcher: ['farms', 'contacts', 'clientNotes', 'leads'],
   agronomist: ['pilots', 'applications', 'knowledge', 'media'],
   production: ['production'],
   warehouse: ['warehouse'],
-  logistics: ['shipments'],
+  logistics: ['shipments', 'purchaseOrders'],
   finance: ['invoices', 'payments'],
   marketing: ['media', 'social', 'knowledge'],
 };
@@ -45,7 +50,7 @@ export function usePermissions() {
   const canEdit = (section) => (EDIT_RULES[section] || []).includes(ui.role);
   const canEditCollection = (collection) => collection === 'logistics'
     ? canEdit('shipments')
-    : canEdit('crm') || (collection === 'tasks' && canEdit('tasks')) ||
+    : ui.role === 'director' || (ui.role === 'operations' && !['invoices', 'payments'].includes(collection)) || (collection === 'tasks' && canEdit('tasks')) ||
       (CRM_SPECIALTY_COLLECTIONS[ui.role] || []).includes(collection);
   const canApprove = () => ['director', 'agronomist'].includes(ui.role);
   const canSeeFarm = (farm) => ui.role !== 'sales' || [ui.login, ui.name, 'Менеджер А']

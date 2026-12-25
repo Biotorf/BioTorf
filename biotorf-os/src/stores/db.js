@@ -508,7 +508,7 @@ export const useDbStore = defineStore('db', {
       await crmApi.cancelOrder(id);
       if (!await this.pullCrmState()) throw new Error('Заказ отменён. Обновите данные CRM.');
     },
-    markInvoicePaid(invoiceId) {
+    markInvoicePaid(invoiceId, { updateSale = true } = {}) {
       const inv = this.invoiceById(invoiceId);
       if (!inv || inv.paid || inv.status === 'Оплачен') return inv;
       if (!Number.isFinite(Number(inv.amount)) || Number(inv.amount) <= 0) throw new Error('Проверьте сумму счёта.');
@@ -521,7 +521,7 @@ export const useDbStore = defineStore('db', {
       }
       inv.paid = true; inv.status = 'Оплачен';
       inv.paidAt = new Date().toISOString().slice(0, 10);
-      const j = inv.journeyId ? this.journeyById(inv.journeyId) : null;
+      const j = updateSale && inv.journeyId ? this.journeyById(inv.journeyId) : null;
       if (j) { j.stage = 'Оплачено'; this.log(j, `Оплата по счёту ${inv.number} подтверждена вручную (v0.9: без банковской связи)`); }
       const deal = j?.dealId ? this.dealById(j.dealId) : null;
       if (deal) deal.stage = 'Оплачено';

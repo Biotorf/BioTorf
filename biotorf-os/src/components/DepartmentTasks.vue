@@ -1,4 +1,5 @@
 <script setup>
+import { packLabel } from '@/data/stockCatalog';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import CrmSelectField from '@/components/CrmSelectField.vue';
 import { usePermissions } from '@/composables/usePermissions';
@@ -41,6 +42,9 @@ function emptyLine() { return { key: ++itemKey, productId: '', quantity: 1 }; }
 
 async function load() {
   data.value = await departmentTasksApi.list();
+  const id = new URLSearchParams(location.hash.split('?')[1]).get('departmentTask');
+  const target = id && data.value.items.find((task) => task.id === id);
+  if (target && !editor.value) openEdit(target);
   if (!data.value.canCreate && !data.value.items.some((task) => task.department === active.value)) {
     active.value = data.value.items[0]?.department || active.value;
   }
@@ -171,7 +175,7 @@ async function save() {
             <p class="mini">Выберите Agro или Home нужной фасовки из каталога. Количество указывайте в канистрах или бутылках.</p>
             <div v-for="(item, index) in editor.items" :key="item.key" class="task-fields">
               <CrmSelectField v-model="item.productId" class="field" label="Товар и фасовка" searchable required
-                :options="products.map((product) => ({ value: product.id, label: product.name + ' · ' + product.pack + ' л' }))"
+                :options="products.map((product) => ({ value: product.id, label: product.name + ' · ' + packLabel(product.pack) }))"
                 :create-collection="canEditCollection('skus') ? 'skus' : ''" :create-initial="{ type: 'FINISHED' }"
                 @busy-change="item.addingProduct = $event" />
               <label class="field">Количество, шт. <input v-model.number="item.quantity" type="number" min="1" max="1000000000" step="1" class="input" required /></label>
@@ -183,7 +187,7 @@ async function save() {
             <h4>Фактический выпуск</h4>
             <div class="task-fields">
               <label v-for="item in editor.task.items" :key="item.productId" class="field">
-                {{ item.name }} · {{ item.pack }} л · план {{ item.quantity }} шт.
+                {{ item.name }} · {{ packLabel(item.pack) }} · план {{ item.quantity }} шт.
                 <input v-model.number="editor.completed[item.productId]" type="number" min="0" :max="item.quantity" step="1" class="input" required />
               </label>
             </div>
@@ -210,7 +214,7 @@ async function save() {
               <td>
                 <strong>{{ task.title }}</strong>
                 <div v-for="item in task.items" :key="item.productId" class="mini">
-                  {{ item.line }} · {{ item.name }} · {{ item.pack }} л · {{ item.completed }} из {{ item.quantity }} шт.
+                  {{ item.line }} · {{ item.name }} · {{ packLabel(item.pack) }} · {{ item.completed }} из {{ item.quantity }} шт.
                 </div>
               </td>
               <td>{{ employeeName(task.coordinator) }}<div class="mini">{{ task.assignee ? employeeName(task.assignee) : 'Ожидает назначения' }}</div></td>

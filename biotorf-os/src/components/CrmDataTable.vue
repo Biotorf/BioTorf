@@ -1,4 +1,5 @@
 <script setup>
+import { packLabel } from '@/data/stockCatalog';
 import { computed, nextTick, ref, watch } from 'vue';
 import { isLate, useDbStore } from '@/stores/db';
 import { crmFields, crmFieldLabel, crmValue, crmDisplayValue, crmDictionaryKey, REF_FIELD, REF_KINDS, LOGISTICS_KINDS, FIELD_RU } from '@/data/crmFields';
@@ -68,6 +69,7 @@ async function saveOption() {
 
 function display(row, key) {
   const value = crmValue(props.coll, row, key);
+  if (key === 'pack') return packLabel(value) || '—';
   if (props.coll === 'logistics' && key === 'kind' && LOGISTICS_KINDS[value]) return LOGISTICS_KINDS[value];
   const target = REF_FIELD[key] || (key === 'refId' ? REF_KINDS[row.refKind] : null);
   const linked = target && db.data[target]?.find((item) => String(item.id) === String(value));
@@ -122,6 +124,7 @@ function display(row, key) {
                   <li v-for="(item, index) in row.items" :key="index">
                     <template v-if="item && typeof item === 'object'">
                       <strong>{{ item.name || db.data.skus.find((sku) => sku.id === (item.sku || item.skuId))?.name || 'Товар' }}</strong>
+                      <span v-if="packLabel(item.pack)"> · {{ packLabel(item.pack) }}</span>
                       <span v-if="item.packs != null || item.qty != null"> · {{ item.packs ?? item.qty }} {{ item.unit || 'шт.' }}</span>
                       <span v-if="item.sum != null || item.amount != null"> · {{ item.sum ?? item.amount }} сом</span>
                     </template>

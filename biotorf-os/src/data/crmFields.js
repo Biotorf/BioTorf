@@ -52,7 +52,7 @@ export const FIELD_RU = {
   startDate: 'Начало', endDate: 'Окончание', result: 'Результат', leadId: 'Заявка',
   tags: 'Теги', text: 'Текст', url: 'Ссылка', tag: 'Метка', platform: 'Платформа',
   stockType: 'Тип товара', components: 'Компоненты рецептуры',
-  line: 'Линейка', pack: 'Фасовка, л', recipe: 'Рецептура', reserved: 'Резерв', warehouse: 'Склад',
+  line: 'Линейка', pack: 'Фасовка', recipe: 'Рецептура', reserved: 'Резерв', warehouse: 'Склад',
   lot: 'Номер партии', nextCheck: 'Следующий контроль', pilotId: 'Пилот',
   kind: 'Вид записи', consent: 'Согласие на публикацию', note: 'Примечание',
   journeyId: 'Маршрут клиента', quoteId: 'КП', shipmentId: 'Отгрузка',

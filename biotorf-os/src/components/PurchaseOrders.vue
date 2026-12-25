@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { crmApi } from '@/api/crmClient';
 import { useDbStore } from '@/stores/db';
 import { usePermissions } from '@/composables/usePermissions';
-import { rawCatalog, stockUnit } from '@/data/stockCatalog';
+import { catalogPrice, rawCatalog, stockUnit } from '@/data/stockCatalog';
 import { SUPPLIER_TYPE } from '@/data/clientDesk';
 import CrmSelectField from '@/components/CrmSelectField.vue';
 
@@ -38,7 +38,7 @@ function useShortages() {
   const items = requirements.value.items.filter((row) => selected.value.includes(row.skuId));
   if (!items.length) return;
   edit();
-  draft.value.items = items.map((row) => ({ ...blank(), skuId: row.skuId, qty: row.shortage }));
+  draft.value.items = items.map((row) => ({ ...blank(), skuId: row.skuId, qty: row.shortage, price: catalogPrice(db.skuById(row.skuId)) }));
 }
 let lineKey = 0;
 const blank = () => ({ key: ++lineKey, skuId: '', qty: '', price: '' });
@@ -114,7 +114,7 @@ async function received(order, openReceipt = false) {
         <label class="field">Статус<select v-model="draft.status" class="select"><option>Черновик</option><option>Заказан</option></select></label>
       </div>
       <div v-for="line in draft.items" :key="line.key" class="purchase-line">
-        <CrmSelectField v-model="line.skuId" label="Сырьё" :options="products" searchable required />
+        <CrmSelectField v-model="line.skuId" label="Сырьё" :options="products" searchable required @change="line.price = catalogPrice(db.skuById($event))" />
         <label class="field">Количество {{ line.skuId ? '· ' + stockUnit(db.skuById(line.skuId)) : '' }}
           <input v-model="line.qty" type="number" min="0.0001" step="0.0001" class="input" required /></label>
         <label class="field">Цена за единицу, сом<input v-model="line.price" type="number" min="0" step="0.0001" class="input" required /></label>

@@ -5,7 +5,7 @@ import ConductShipmentButton from '@/components/ConductShipmentButton.vue';
 import { inventoryApi } from '@/api/inventoryClient';
 import { organizationApi } from '@/api/organizationClient';
 import { escapeHtml, printHtml } from '@/utils/spreadsheet';
-import { FINISHED, balanceWarehouseType, isFinished, stockUnit } from '@/data/stockCatalog';
+import { FINISHED, balanceWarehouseType, catalogPrice, isFinished, packLabel, stockUnit } from '@/data/stockCatalog';
 import { inventoryLink } from '@/utils/inventoryLink';
 import { computed, inject, reactive, onMounted, onUnmounted, ref, watch } from 'vue';
 import BackendBadge from '@/components/ui/BackendBadge.vue';
@@ -22,7 +22,7 @@ const { day, money } = useFormatters();
 const { canEdit, canEditCollection, canSeeFarm } = usePermissions();
 const canWork = computed(() => canEditCollection('journeys'));
 const clientOptions = computed(() => db.farms.filter(canSeeFarm).map((row) => ({ value: row.id, label: [row.name || row.id, row.region, row.phone].filter(Boolean).join(' · ') })));
-const skuOptions = computed(() => db.skus.filter((sku) => isFinished(sku) && stockUnit(sku) === 'шт.' && Number(sku.pack) > 0).map((row) => ({ value: row.id, label: [row.name || row.id, row.pack ? `${row.pack} л` : ''].filter(Boolean).join(' · ') })));
+const skuOptions = computed(() => db.skus.filter((sku) => isFinished(sku) && stockUnit(sku) === 'шт.' && Number(sku.pack) > 0).map((row) => ({ value: row.id, label: [row.name || row.id, packLabel(row.pack)].filter(Boolean).join(' · ') })));
 const phases = ['Клиент', 'Сделка', 'Предложение', 'Заказ и оплата', 'Доставка', 'Сопровождение'];
 
 const readSelection = () => new URLSearchParams(location.hash.split('?')[1]).get('id');
@@ -402,7 +402,7 @@ async function printQuote() {
     const seller = await organizationApi.get();
     const title = `Коммерческое предложение № ${offer.number}`;
     const rows = (offer.items || []).map((item, index) => `<tr><td>${index + 1}</td><td>${e(item.name)}</td>
-      <td>${e(item.pack)} л</td><td>${e(item.packs)}</td><td>${e(money(item.price))}</td><td>${e(money(item.sum))}</td></tr>`).join('');
+      <td>${e(packLabel(item.pack))}</td><td>${e(item.packs)}</td><td>${e(money(item.price))}</td><td>${e(money(item.sum))}</td></tr>`).join('');
     printHtml(title, `<h1>${e(title)}</h1><p>${e(day(offer.date))}</p>
       <div class="grid"><div><b>Поставщик</b>${party(seller) || 'BioTorf'}</div><div><b>Клиент</b>${party(buyer)}</div></div>
       <table><thead><tr><th>№</th><th>Товар</th><th>Фасовка</th><th>Кол-во, шт.</th><th>Цена</th><th>Сумма</th></tr></thead>
@@ -420,7 +420,7 @@ function payInvoice() {
   const question = balance > 0
     ? `Подтвердить поступление ${money(balance)} по счёту ${invoice.value.number}?`
     : `Подтвердить сверку платежей по счёту ${invoice.value.number}?`;
-  if (window.confirm(question)) run(() => db.markInvoicePaid(invoice.value.id));
+  if (window.confirm(question)) run(() => db.markInvoicePaid(invoice.value.id, { updateSale: canEditCollection('journeys') }));
 }
 
 const next = computed(() => {
@@ -431,7 +431,7 @@ const next = computed(() => {
   if (shipment.value) return { phase: 4, title: 'Подтвердите доставку', text: 'Когда покупатель получит товар, отметьте доставку и запланируйте следующий контакт.', button: 'Подтвердить получение', action: () => openEditor('received') };
   if (isPaid.value) return { phase: 4, title: 'Организуйте доставку', text: 'Согласуйте с клиентом дату и способ передачи заказа.', button: 'Оформить отгрузку', action: () => openEditor('shipment') };
   if (['Отменён', 'Отменен'].includes(invoice.value?.status)) return { phase: 3, title: 'Счёт отменён', text: 'Проверьте документы заказа перед отгрузкой.' };
-  if (invoice.value) return { phase: 3, title: 'Сверьте оплату', text: `${invoice.value.number || 'Счёт'} · К оплате ${money(db.invoiceBalance(invoice.value))}`, button: 'Подтвердить оплату', action: payInvoice };
+  if (invoice.value) return { phase: 3, title: 'Сверьте оплату', text: `${invoice.value.number || 'Счёт'} · К оплате ${money(db.invoiceBalance(invoice.value))}`, button: canEditCollection('payments') ? 'Подтвердить оплату' : null, action: payInvoice };
   if (order.value) return { phase: 3, title: 'Проверьте счёт', text: 'У заказа нет связанного счёта. Откройте заказ, чтобы проверить документы.', button: 'Открыть заказ', action: () => ui.openRecord('order', order.value.id) };
   if (quote.value?.status === 'Черновик') return { phase: 2, title: 'Коммерческое предложение', text: 'Отправьте КП клиенту или перейдите к заказу, если условия уже согласованы.', button: 'Отправить КП', action: openQuoteSending };
   if (['Отправлено', 'Принят', 'Отправка пропущена'].includes(quote.value?.status)) return { phase: 3, title: 'Подтвердите согласие клиента', text: 'CRM создаст заказ и счёт, зарезервирует доступный товар и передаст дефицит в производство.', button: 'Оформить заказ', action: confirmOrder };
@@ -459,7 +459,7 @@ const formTitles = { lead: 'Новая заявка', qualification: 'Данны
 
 function skuChanged(line) {
   const sku = line.sku ? db.skuById(line.sku) : null;
-  line.price = sku?.price > 0 ? sku.price : '';
+  line.price = catalogPrice(sku);
 }
 </script>
 
@@ -533,7 +533,7 @@ function skuChanged(line) {
               <p v-if="journey.next" class="mini next-date">Следующий контакт {{ day(journey.next) }}</p>
             </div>
             <button v-if="next.phase > 0" type="button" class="btn slim ghost" @click="review = next.phase - 1">← Предыдущий шаг</button>
-            <button v-if="next.button && canWork" type="button" class="btn primary" :disabled="confirmingOrder" @click="next.action()">{{ confirmingOrder ? 'Подтверждаем…' : next.button }}</button>
+            <button v-if="next.button && (canWork || next.action === payInvoice)" type="button" class="btn primary" :disabled="confirmingOrder" @click="next.action()">{{ confirmingOrder ? 'Подтверждаем…' : next.button }}</button>
           </section>
         </section>
 

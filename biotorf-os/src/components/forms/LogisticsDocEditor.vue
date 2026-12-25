@@ -1,4 +1,5 @@
 <script setup>
+import { catalogPrice } from '@/data/stockCatalog';
 import { SUPPLIER_TYPE } from '@/data/clientDesk';
 import { FINISHED, FINISHED_WAREHOUSE, isFinished, PASTE, RAW, RAW_WAREHOUSE, rawCatalog, stockUnit } from '@/data/stockCatalog';
 // Редактор поставок и отгрузок.
@@ -216,7 +217,7 @@ function onSku(item, id) {
     item.qcStatus = item.material ? 'Ожидается' : '';
     item.unit = sku ? stockUnit(sku) : '';
   }
-  if (isDispatch.value && sku && !item.price) item.price = Number(sku.price) || 0;
+  if (sku) item.price = catalogPrice(sku);
 }
 
 const docPayload = () => ({

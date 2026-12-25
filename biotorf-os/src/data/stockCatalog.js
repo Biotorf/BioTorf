@@ -31,3 +31,16 @@ export function balanceWarehouseType(row) {
   if (Object.hasOwn(row, 'warehouseType')) return row.warehouseType;
   return Object.keys(warehouseNames).find((key) => warehouseNames[key] === row.warehouse);
 }
+
+export function packLabel(liters) {
+  const size = Number(liters);
+  if (!Number.isFinite(size) || size <= 0) return '';
+  const format = new Intl.NumberFormat('ru-RU', { maximumFractionDigits: 4 });
+  return size < 1 ? format.format(size * 1000) + ' мл' : format.format(size) + ' л';
+}
+
+export function catalogPrice(product) {
+  const price = product?.price;
+  return price != null && String(price).trim() !== '' && Number.isFinite(Number(price)) && Number(price) >= 0
+    ? Number(price) : '';
+}

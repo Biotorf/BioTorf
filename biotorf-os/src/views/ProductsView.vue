@@ -1,4 +1,5 @@
 <script setup>
+import { packLabel } from '@/data/stockCatalog';
 import { FINISHED, isFinished, isPackaging, PASTE, RAW, rawCatalog, stockTypes, stockUnit } from '@/data/stockCatalog';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useDbStore } from '@/stores/db';
@@ -128,7 +129,7 @@ function openPhotosForNewProduct(record) {
               <span v-if="isPackaging(row)" class="pill">Тара и упаковка</span>
               <span v-else-if="row.line" class="pill">{{ row.line }}</span>
             </div>
-            <p class="subtitle">{{ [row.cardNumber ? '№ ' + row.cardNumber : '', isFinished(row) && row.pack ? row.pack + ' л' : stockUnit(row), row.price != null && row.price !== '' ? money(row.price) : ''].filter(Boolean).join(' · ') }}</p>
+            <p class="subtitle">{{ [row.cardNumber ? '№ ' + row.cardNumber : '', isFinished(row) && row.pack ? packLabel(row.pack) : stockUnit(row), row.price != null && row.price !== '' ? money(row.price) : ''].filter(Boolean).join(' · ') }}</p>
           </div>
         </header>
         <ul v-if="row.components?.length" class="mini">

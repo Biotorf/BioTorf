@@ -121,3 +121,15 @@ class EmailInboxTest(unittest.TestCase):
             sales.cancel_order(tx, "ORDER", actor="test")
         self.assertTrue(crm.delete(self.conn, "journeys", "SALE"))
         self.assertEqual(crm.get_record(self.conn, "orders", "ORDER")["status"], "Отменён")
+
+
+    def test_collection_writes_follow_operational_roles(self):
+        self.assertTrue(main.auth.can_write_crm_collection("director", "payments"))
+        self.assertTrue(main.auth.can_write_crm_collection("finance", "payments"))
+        self.assertFalse(main.auth.can_write_crm_collection("operations", "payments"))
+        self.assertTrue(main.auth.can_write_crm_collection("sales", "quotes"))
+        self.assertFalse(main.auth.can_write_crm_collection("sales", "payments"))
+        self.assertFalse(main.auth.can_write_crm_collection("sales", "skus"))
+        self.assertTrue(main.auth.can_write_crm_collection("dispatcher", "leads"))
+        self.assertFalse(main.auth.can_write_crm_collection("dispatcher", "orders"))
+        self.assertTrue(main.auth.can_write_crm_collection("logistics", "purchaseOrders"))

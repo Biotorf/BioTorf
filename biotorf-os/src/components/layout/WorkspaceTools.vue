@@ -1,14 +1,42 @@
 <script setup>
-import { Bell, CalendarDays, Settings } from 'lucide-vue-next';
+import { Bell, CalendarDays, RefreshCw, Settings } from 'lucide-vue-next';
 import { computed, ref, useId } from 'vue';
 import CrmSelectField from '@/components/CrmSelectField.vue';
 import { useDbStore } from '@/stores/db';
 import ThemeToggle from '@/components/ui/ThemeToggle.vue';
 import { useNotifications } from '@/composables/useNotifications';
+import { usePermissions } from '@/composables/usePermissions';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
 const db = useDbStore();
+const { ROLES, canEditCollection } = usePermissions();
+const refreshing = ref(false);
+const refreshError = ref('');
+const accessAreas = [
+  ['Клиенты', 'farms'], ['Заявки', 'leads'], ['Сквозные продажи', 'journeys'],
+  ['КП и заказы', 'orders'], ['Каталог', 'skus'], ['Производство', 'production'],
+  ['Складской реестр', 'warehouse'], ['Отгрузки', 'shipments'], ['Закупки', 'purchaseOrders'],
+  ['Счета и платежи', 'payments'], ['Задачи', 'tasks'],
+];
+const editableAreas = computed(() => accessAreas.filter(([, key]) => canEditCollection(key)).map(([label]) => label));
+async function refreshApplication() {
+  if (refreshing.value) return;
+  refreshing.value = true;
+  refreshError.value = '';
+  try {
+    await db.pushCrmState();
+  } catch (error) {
+    refreshError.value = 'Сначала сохраните изменения на сервере. ' + error.message;
+    refreshing.value = false;
+    return;
+  }
+  if ('serviceWorker' in navigator) {
+    const registration = await navigator.serviceWorker.getRegistration().catch(() => null);
+    await registration?.update().catch(() => {});
+  }
+  window.location.reload();
+}
 const currency = ref('KGS');
 const currencyNames = { KGS: 'Кыргызский сом', USD: 'Доллар США', EUR: 'Евро',
   RUB: 'Российский рубль', KZT: 'Казахстанский тенге', UZS: 'Узбекский сум' };
@@ -41,6 +69,10 @@ function openNotification(item) {
 
 <template>
   <div class="workspace-tools">
+    <button class="btn slim tool-icon" type="button" aria-label="Обновить приложение" title="Обновить приложение"
+      :disabled="refreshing" @click="refreshApplication">
+      <RefreshCw :size="17" aria-hidden="true" />
+    </button>
     <button class="btn slim tool-icon" type="button" aria-label="Календарь на сегодня" title="Календарь на сегодня" @click="showToday">
       <CalendarDays :size="18" aria-hidden="true" />
     </button>
@@ -54,6 +86,8 @@ function openNotification(item) {
       <Settings :size="18" aria-hidden="true" />
     </button>
   </div>
+
+  <p v-if="refreshError" class="refresh-message note danger-text" role="alert">{{ refreshError }}</p>
 
   <section :id="notificationsId" ref="notificationsPanel" class="workspace-popover" popover aria-label="Уведомления">
     <h2>Уведомления</h2>
@@ -82,6 +116,11 @@ function openNotification(item) {
       <CrmSelectField v-model="currency" label="Валюта" :options="currencies" list-key="currencies" searchable />
       <p class="mini">Валюта складского и финансового учёта — кыргызский сом.</p>
     </details>
+    <details class="currency-settings">
+      <summary>Права моей роли</summary>
+      <p class="mini">{{ ROLES[ui.role] || 'Сотрудник' }}</p>
+      <p class="mini">Можно редактировать: {{ editableAreas.join(', ') || 'Нет доступных реестров' }}.</p>
+    </details>
     <div class="settings-links">
       <button type="button" class="btn slim ghost" @click="ui.openMyProfile(); settingsPanel?.hidePopover()">Мой профиль</button>
       <button v-if="['director', 'operations'].includes(ui.role)" type="button" class="btn slim ghost" @click="go('organization')">Настройки организации</button>
@@ -92,6 +131,7 @@ function openNotification(item) {
 </template>
 
 <style scoped>
+.refresh-message { position: fixed; inset: 62px 12px auto auto; z-index: 20; max-width: min(390px, calc(100vw - 24px)); }
 .workspace-tools { display: flex; gap: 5px; }
 .tool-icon { display: inline-grid; place-items: center; position: relative; font-size: 17px; min-width: 35px; min-height: 35px; padding: 3px 7px; }
 .notification-count { position: absolute; inset: -5px -5px auto auto; min-width: 17px; border-radius: 12px; background: var(--primary); color: var(--primary-ink); padding: 1px 3px; font-size: 10px; }

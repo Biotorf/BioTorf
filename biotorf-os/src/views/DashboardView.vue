@@ -1,9 +1,12 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onMounted, ref } from 'vue';
 import { useDbStore, isLate } from '@/stores/db';
 import { useUiStore } from '@/stores/ui';
 import { useFormatters } from '@/composables/useFormatters';
 import { usePermissions } from '@/composables/usePermissions';
+import { authHeaders } from '@/api/authClient';
+import { COMMS_API_URL } from '@/api/commsClient';
+import { departmentTasksApi } from '@/api/departmentTasksClient';
 import StatusPill from '@/components/ui/StatusPill.vue';
 
 const db = useDbStore();
@@ -24,7 +27,7 @@ const profiles = {
 const management = { metrics: [0, 1, 2, 3], sales: true, inbox: true, links: [0, 1, 2, 3] };
 const profile = computed(() => profiles[ui.role] ||
   (['director', 'operations', 'programmer'].includes(ui.role) ? management : { metrics: [1], links: [] }));
-const scope = ref(profile.value === management || ui.role === 'sales_head' ? 'all' : 'mine');
+const scope = ref(ui.role === 'director' ? 'all' : 'mine');
 const shortcuts = [
   ['Поступления сырья', 'Документы закупки и приёмки', '#/shipments?kind=supply'],
   ['Склад', 'Партии, остатки и резервы', '#/warehouse'],
@@ -46,8 +49,33 @@ const stoppedSale = new Set(['Завершено', 'Отменён', 'Отказ
 const canceledInvoice = new Set(['Отменён', 'Отменен']);
 const dueOrder = (a, b) => String(a.due || a.next || '9999').localeCompare(String(b.due || b.next || '9999'));
 
-const activeTasks = computed(() => db.tasks.filter((task) => !doneTask.has(task.status)));
-const scopedTasks = computed(() => activeTasks.value.filter((task) => scope.value === 'all' || belongsToMe(task)));
+const department = ref({ items: [], employees: [] });
+const directory = ref([]);
+const people = computed(() => new Map([...department.value.employees, ...directory.value].map(({ login, name }) => [normalize(login), name])));
+onMounted(async () => {
+  const [tasksResult, directoryResult] = await Promise.allSettled([
+    departmentTasksApi.list(),
+    ui.role === 'director' ? fetch(COMMS_API_URL + '/api/users', { headers: authHeaders() })
+      .then((response) => response.ok ? response.json() : null) : null,
+  ]);
+  if (tasksResult.status === 'fulfilled') department.value = tasksResult.value;
+  if (directoryResult.status === 'fulfilled') directory.value = directoryResult.value?.items || [];
+});
+function personName(owner) {
+  return people.value.get(normalize(owner)) || (myNames.value.includes(normalize(owner)) && ui.name) || owner;
+}
+const departmentLabels = { new: 'К исполнению', working: 'В работе', blocked: 'Задержка' };
+const activeTasks = computed(() => [
+  ...db.tasks.filter((task) => !doneTask.has(task.status)),
+  ...department.value.items.filter((task) => Object.hasOwn(departmentLabels, task.status)).map((task) => ({
+    ...task, departmentTask: true, owner: task.assignee, due: task.deadline, status: departmentLabels[task.status],
+  })),
+]);
+function openTask(task) {
+  if (task.departmentTask) ui.go('tasks', { departmentTask: task.id });
+  else ui.openRecord('task', task.id);
+}
+const scopedTasks = computed(() => activeTasks.value.filter((task) => ui.role === 'director' && scope.value === 'all' || belongsToMe(task)));
 const tasks = computed(() => scopedTasks.value.slice().sort(dueOrder).slice(0, 6));
 const dueTasks = computed(() => scopedTasks.value.filter(({ due }) => isLate(due)).length);
 const activeSales = computed(() => db.journeys.filter((sale) => !stoppedSale.has(sale.stage) && visibleFarm(sale.farmId)));
@@ -97,16 +125,16 @@ function clientName(sale) {
       <section class="panel work-panel">
         <header class="section-head">
           <h2>Задачи</h2>
-          <div v-if="myNames.length" class="segmented" aria-label="Чьи задачи">
+          <div v-if="ui.role === 'director'" class="segmented" aria-label="Чьи задачи">
             <button type="button" :aria-pressed="scope === 'all'" @click="scope = 'all'">Все</button>
             <button type="button" :aria-pressed="scope === 'mine'" @click="scope = 'mine'">Мои</button>
           </div>
         </header>
         <p v-if="!tasks.length" class="empty-list">Открытых задач пока нет.</p>
-        <button v-for="task in tasks" :key="task.id" type="button" class="work-row" @click="ui.openRecord('task', task.id)">
+        <button v-for="task in tasks" :key="task.id" type="button" class="work-row" @click="openTask(task)">
           <span class="row-copy">
             <strong>{{ task.title }}</strong>
-            <small>{{ [task.owner, task.due ? day(task.due) : 'Без срока'].filter(Boolean).join(' · ') }}</small>
+            <small>{{ personName(task.owner) ? 'Исполнитель: ' + personName(task.owner) : 'Исполнитель не назначен' }} · {{ task.due ? day(String(task.due).slice(0, 10)) : 'Без срока' }}</small>
           </span>
           <StatusPill :status="isLate(task.due) ? 'Просрочено' : task.status" />
         </button>

@@ -67,7 +67,12 @@ ROLE_PERMS = {
     "admin": {"director", "operations"},   # seed/reset/dev-инструменты
 }
 
+SALES_COLLECTIONS = {"farms", "contacts", "clientNotes", "clientDocs", "leads",
+                     "deals", "journeys", "quotes", "orders", "shipments", "pilots"}
 CRM_SPECIALTY_COLLECTIONS = {
+    "sales_head": SALES_COLLECTIONS,
+    "sales": SALES_COLLECTIONS,
+    "dispatcher": {"farms", "contacts", "clientNotes", "leads"},
     "agronomist": {"pilots", "applications", "knowledge", "media"},
     "production": {"production"},
     "warehouse": {"warehouse"},
@@ -78,7 +83,8 @@ CRM_SPECIALTY_COLLECTIONS = {
 
 
 def can_write_crm_collection(role: str, collection: str) -> bool:
-    return (role in ROLE_PERMS["crm"] or
+    return (role == "director" or
+            (role == "operations" and collection not in {"invoices", "payments"}) or
             (collection == "tasks" and role in ROLE_PERMS["tasks"]) or
             collection in CRM_SPECIALTY_COLLECTIONS.get(role, ()))
 
