@@ -502,7 +502,7 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', showLinkedForm));
       <p v-if="!valuationCanInitialize">Сначала выполните перенос остатков на типизированные склады.</p>
       <template v-else>
         <p>Для запуска расчёта подтвердите среднюю себестоимость текущих остатков. Новые движения будут менять оценку автоматически.</p>
-        <button v-if="ui.role === 'director' && !valuationDraft" type="button" class="btn slim" :disabled="saving || !!form" @click="startValuation">Настроить оценку</button>
+        <button v-if="['director', 'programmer'].includes(ui.role) && !valuationDraft" type="button" class="btn slim" :disabled="saving || !!form" @click="startValuation">Настроить оценку</button>
         <form v-if="valuationDraft" @submit.prevent="initializeValuation">
           <fieldset :disabled="saving">
             <label v-for="row in valuationDraft" :key="valuationKey(row)" class="valuation-row">

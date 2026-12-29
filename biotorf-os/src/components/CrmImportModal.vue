@@ -16,7 +16,7 @@ const emit = defineEmits(['close']);
 
 const db = useDbStore();
 const ui = useUiStore();
-const canReplace = computed(() => ['director', 'operations'].includes(ui.role));
+const canReplace = computed(() => ['director', 'programmer', 'operations'].includes(ui.role));
 const fileInput = ref(null);
 const records = ref([]);
 const fileName = ref('');

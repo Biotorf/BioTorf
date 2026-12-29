@@ -3,6 +3,7 @@ import { useUiStore } from '@/stores/ui';
 
 const ROLES = {
   director: 'Генеральный директор',
+  programmer: 'Программист',
   operations: 'Операционный руководитель',
   sales_head: 'Руководитель продаж',
   dispatcher: 'CRM-диспетчер',
@@ -16,17 +17,17 @@ const ROLES = {
 };
 
 const EDIT_RULES = {
-  crm: ['director', 'operations', 'sales_head', 'dispatcher', 'sales'],
-  comms: ['director', 'operations', 'sales_head', 'dispatcher', 'sales', 'agronomist', 'marketing'],
-  pipeline: ['director', 'sales_head', 'sales'],
-  pilots: ['director', 'agronomist', 'sales_head'],
-  knowledge: ['director', 'agronomist', 'sales_head', 'marketing'],
-  social: ['director', 'marketing'],
-  orders: ['director', 'operations', 'sales_head', 'sales', 'finance'],
-  production: ['director', 'operations', 'production'],
-  warehouse: ['director', 'operations', 'warehouse'],
-  shipments: ['director', 'operations', 'logistics'],
-  finance: ['director', 'finance'],
+  crm: ['director', 'programmer', 'operations', 'sales_head', 'dispatcher', 'sales'],
+  comms: ['director', 'programmer', 'operations', 'sales_head', 'dispatcher', 'sales', 'agronomist', 'marketing'],
+  pipeline: ['director', 'programmer', 'sales_head', 'sales'],
+  pilots: ['director', 'programmer', 'agronomist', 'sales_head'],
+  knowledge: ['director', 'programmer', 'agronomist', 'sales_head', 'marketing'],
+  social: ['director', 'programmer', 'marketing'],
+  orders: ['director', 'programmer', 'operations', 'sales_head', 'sales', 'finance'],
+  production: ['director', 'programmer', 'operations', 'production'],
+  warehouse: ['director', 'programmer', 'operations', 'warehouse'],
+  shipments: ['director', 'programmer', 'operations', 'logistics'],
+  finance: ['director', 'programmer', 'finance'],
   tasks: Object.keys(ROLES),
 };
 
@@ -50,9 +51,9 @@ export function usePermissions() {
   const canEdit = (section) => (EDIT_RULES[section] || []).includes(ui.role);
   const canEditCollection = (collection) => collection === 'logistics'
     ? canEdit('shipments')
-    : ui.role === 'director' || (ui.role === 'operations' && !['invoices', 'payments'].includes(collection)) || (collection === 'tasks' && canEdit('tasks')) ||
+    : ['director', 'programmer'].includes(ui.role) || (ui.role === 'operations' && !['invoices', 'payments'].includes(collection)) || (collection === 'tasks' && canEdit('tasks')) ||
       (CRM_SPECIALTY_COLLECTIONS[ui.role] || []).includes(collection);
-  const canApprove = () => ['director', 'agronomist'].includes(ui.role);
+  const canApprove = () => ['director', 'programmer', 'agronomist'].includes(ui.role);
   const canSeeFarm = (farm) => ui.role !== 'sales' || [ui.login, ui.name, 'Менеджер А']
     .filter(Boolean).includes(farm.owner);
   return { ROLES, canEdit, canEditCollection, canApprove, canSeeFarm };

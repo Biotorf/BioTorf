@@ -255,6 +255,10 @@ const currentView = computed(() => views[ui.view] || views.dashboard);
           Сервер временно недоступен. CRM восстанавливает подключение автоматически.
           <button type="button" class="btn slim" @click="connect">Повторить сейчас</button>
         </p>
+        <p v-else-if="hasConnected && !serverResponding" class="note danger-text" role="status">
+          Сервер не отвечает. Новые записи могут сохраниться только в этом браузере и пока не будут доступны коллегам.
+          <button type="button" class="btn slim" @click="connect">Подключиться снова</button>
+        </p>
         <Suspense v-if="hasConnected">
           <component :is="currentView" />
           <template #fallback>

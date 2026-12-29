@@ -40,7 +40,8 @@ const { covers, setCover } = useCrmPhotoCovers('skus', () => shownProducts.value
 
 const readPhotoSelection = () => new URLSearchParams(location.hash.split('?')[1]).get('sku');
 const selectedSku = ref(readPhotoSelection());
-const product = computed(() => db.skus.find((row) => String(row.id) === selectedSku.value));
+const product = computed(() => db.skus.find((row) => String(row.id) === selectedSku.value) ||
+  (selectedSku.value === PASTE.id ? PASTE : null));
 const galleryHeading = ref(null);
 function productPhotos(id) { return '#/products?' + new URLSearchParams({ sku: id }); }
 function syncPhotoSelection() {
@@ -117,12 +118,11 @@ function openPhotosForNewProduct(record) {
     <div v-if="visible.length" class="product-grid">
       <article v-for="row in shownProducts" :key="row.id" class="panel product">
         <header class="product-summary">
-          <a v-if="row.id !== PASTE.id" class="product-cover" :href="productPhotos(row.id)" :aria-label="`Открыть фото товара ${row.name || row.id}`">
+          <a class="product-cover" :href="productPhotos(row.id)" :aria-label="`Открыть фото товара ${row.name || row.id}`">
             <CrmPhotoThumbnail collection="skus" :record-id="String(row.id)" :cover-id="covers.get(String(row.id))?.id ?? ''">
               <template #fallback><span class="product-photo-empty">Нет фото</span></template>
             </CrmPhotoThumbnail>
           </a>
-          <span v-else class="product-cover">{{ stockUnit(row) }}</span>
           <div>
             <div class="product-head">
               <h2>{{ row.name || row.id }}</h2>
@@ -137,8 +137,8 @@ function openPhotosForNewProduct(record) {
         </ul>
         <p v-else-if="isFinished(row)" class="subtitle">Рецептура ещё не задана.</p>
         <div class="actionbar">
-          <a v-if="row.id !== PASTE.id" class="btn slim" :href="productPhotos(row.id)" data-tour="product-photos">Фото</a>
-          <button v-if="category !== recipeTab && row.id !== PASTE.id && canEditCollection('skus')" class="btn slim ghost" @click="editor = { record: row }">Изменить</button>
+          <a class="btn slim" :href="productPhotos(row.id)" data-tour="product-photos">Фото</a>
+          <button v-if="category !== recipeTab && canEditCollection('skus')" class="btn slim ghost" @click="editor = { record: row }">Изменить</button>
           <button v-if="isFinished(row) && canEditCollection('skus')" class="btn slim ghost" @click="editor = { record: row, recipe: true }">{{ row.components?.length ? 'Изменить рецептуру' : 'Задать рецептуру' }}</button>
         </div>
       </article>

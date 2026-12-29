@@ -104,6 +104,7 @@ function selectOptions(key) {
   }
   const listKey = listKeyFor(key);
   if (props.coll === 'skus' && key === 'unit') {
+    if (props.record?.id === 'PASTE') return [{ value: 'kg', label: 'кг' }];
     const pcs = { value: 'pcs', label: 'шт.' };
     return form.value.type === RAW ? [{ value: 'kg', label: 'кг' }, { value: 'l', label: 'л' }, pcs] : [pcs];
   }
@@ -219,7 +220,7 @@ const coreFields = {
     'inputLot', 'actualQty', 'qcStatus'],
 };
 const visibleFields = computed(() => props.recipeOnly ? [] : fields.value.filter((key) => key !== 'id' &&
-  !(props.coll === 'tasks' && (['refKind', 'refId'].includes(key) || (key === 'owner' && ui.role !== 'director'))) &&
+  !(props.coll === 'tasks' && (['refKind', 'refId'].includes(key) || (key === 'owner' && !['director', 'programmer'].includes(ui.role)))) &&
   !['items', 'components', 'manualComponents', 'stockEventId', 'stockReversed', 'consumptionSnapshot', 'materialsCost', 'unitCost'].includes(key) &&
   (props.coll !== 'skus' || !['id', 'stockType', 'recipe', 'recipeVersion', 'pasteKgPerL', 'powderKgPerL', 'lossPct', 'stock', 'createdAt'].includes(key)) &&
   (props.coll !== 'skus' || (form.value.type === RAW
@@ -299,7 +300,7 @@ function initForm() {
   })) : [];
   initialItems.value = JSON.stringify(lineItems.value);
   initial = f;
-  if (props.coll === 'tasks' && !props.record && ui.role !== 'director') f.owner = ui.login || ui.name;
+  if (props.coll === 'tasks' && !props.record && !['director', 'programmer'].includes(ui.role)) f.owner = ui.login || ui.name;
   packUnit.value = props.coll === 'skus' && Number(f.pack) > 0 && Number(f.pack) < 1 ? 'ml' : 'l';
   if (packUnit.value === 'ml') f.pack = String(Number(f.pack) * 1000);
   form.value = { ...f };
@@ -519,7 +520,7 @@ async function removeRecord() {
       </div>
       <div class="foot">
         <InvoicePrintButton v-if="coll === 'invoices' && record" :invoice="record" />
-        <button v-if="isEdit && !requisitesOnly && !recipeOnly" type="button" class="btn slim danger-text remove" :disabled="busy || addingBusy || !!linkedDraft" @click="removeRecord">🗑 Удалить запись</button>
+        <button v-if="isEdit && !requisitesOnly && !recipeOnly && !(coll === 'skus' && record.id === 'PASTE')" type="button" class="btn slim danger-text remove" :disabled="busy || addingBusy || !!linkedDraft" @click="removeRecord">🗑 Удалить запись</button>
         <button type="button" class="btn ghost slim" :disabled="busy || addingBusy || !!linkedDraft" @click="emit('close')">Отмена</button>
         <button type="button" class="btn primary slim" :disabled="busy || addingBusy || !!linkedDraft" @click="save">{{ busy ? 'Сохранение…' : recipeProduction && !postedProduction && form.status === 'Завершено' ? 'Произвести' : 'Сохранить' }}</button>
       </div>

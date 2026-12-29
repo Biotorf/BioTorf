@@ -41,6 +41,7 @@ DEV_MODE = os.environ.get("DEV_MODE", "").strip().lower() in ("1", "true", "yes"
 
 ROLES = {
     "director": "Генеральный директор",
+    "programmer": "Программист",
     "operations": "Операционный руководитель",
     "sales_head": "Руководитель продаж",
     "dispatcher": "CRM-диспетчер",
@@ -52,19 +53,20 @@ ROLES = {
     "finance": "Финансы",
     "marketing": "Маркетинг",
 }
+PRIVILEGED_ROLES = frozenset({"director", "programmer"})
 
 # Права на запись по разделам (серверная версия EDIT_RULES фронтенда).
 ROLE_PERMS = {
-    # реестр сотрудников: писать (выдавать/снимать роли, удалять) — только
-    # генеральный директор; смотреть список могут все авторизованные
-    "users": {"director"},
-    "crm": {"director", "operations", "sales_head", "dispatcher", "sales"},
-    "comms": {"director", "operations", "sales_head", "dispatcher", "sales",
+    # реестр сотрудников: писать могут генеральный директор и программист;
+    # остальные авторизованные сотрудники списка не видят.
+    "users": {"director", "programmer"},
+    "crm": {"director", "programmer", "operations", "sales_head", "dispatcher", "sales"},
+    "comms": {"director", "programmer", "operations", "sales_head", "dispatcher", "sales",
               "agronomist", "marketing"},
-    "orders": {"director", "operations", "sales_head", "sales", "finance"},
-    "shipments": {"director", "operations", "logistics"},
+    "orders": {"director", "programmer", "operations", "sales_head", "sales", "finance"},
+    "shipments": {"director", "programmer", "operations", "logistics"},
     "tasks": set(ROLES),
-    "admin": {"director", "operations"},   # seed/reset/dev-инструменты
+    "admin": {"director", "programmer", "operations"},   # seed/reset/dev-инструменты
 }
 
 SALES_COLLECTIONS = {"farms", "contacts", "clientNotes", "clientDocs", "leads",
@@ -83,7 +85,7 @@ CRM_SPECIALTY_COLLECTIONS = {
 
 
 def can_write_crm_collection(role: str, collection: str) -> bool:
-    return (role == "director" or
+    return (role in PRIVILEGED_ROLES or
             (role == "operations" and collection not in {"invoices", "payments"}) or
             (collection == "tasks" and role in ROLE_PERMS["tasks"]) or
             collection in CRM_SPECIALTY_COLLECTIONS.get(role, ()))

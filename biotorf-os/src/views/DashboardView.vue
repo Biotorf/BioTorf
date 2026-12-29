@@ -27,7 +27,8 @@ const profiles = {
 const management = { metrics: [0, 1, 2, 3], sales: true, inbox: true, links: [0, 1, 2, 3] };
 const profile = computed(() => profiles[ui.role] ||
   (['director', 'operations', 'programmer'].includes(ui.role) ? management : { metrics: [1], links: [] }));
-const scope = ref(ui.role === 'director' ? 'all' : 'mine');
+const privileged = computed(() => ['director', 'programmer'].includes(ui.role));
+const scope = ref(privileged.value ? 'all' : 'mine');
 const shortcuts = [
   ['Поступления сырья', 'Документы закупки и приёмки', '#/shipments?kind=supply'],
   ['Склад', 'Партии, остатки и резервы', '#/warehouse'],
@@ -55,7 +56,7 @@ const people = computed(() => new Map([...department.value.employees, ...directo
 onMounted(async () => {
   const [tasksResult, directoryResult] = await Promise.allSettled([
     departmentTasksApi.list(),
-    ui.role === 'director' ? fetch(COMMS_API_URL + '/api/users', { headers: authHeaders() })
+    privileged.value ? fetch(COMMS_API_URL + '/api/users', { headers: authHeaders() })
       .then((response) => response.ok ? response.json() : null) : null,
   ]);
   if (tasksResult.status === 'fulfilled') department.value = tasksResult.value;
@@ -75,7 +76,7 @@ function openTask(task) {
   if (task.departmentTask) ui.go('tasks', { departmentTask: task.id });
   else ui.openRecord('task', task.id);
 }
-const scopedTasks = computed(() => activeTasks.value.filter((task) => ui.role === 'director' && scope.value === 'all' || belongsToMe(task)));
+const scopedTasks = computed(() => activeTasks.value.filter((task) => privileged.value && scope.value === 'all' || belongsToMe(task)));
 const tasks = computed(() => scopedTasks.value.slice().sort(dueOrder).slice(0, 6));
 const dueTasks = computed(() => scopedTasks.value.filter(({ due }) => isLate(due)).length);
 const activeSales = computed(() => db.journeys.filter((sale) => !stoppedSale.has(sale.stage) && visibleFarm(sale.farmId)));
@@ -125,7 +126,7 @@ function clientName(sale) {
       <section class="panel work-panel">
         <header class="section-head">
           <h2>Задачи</h2>
-          <div v-if="ui.role === 'director'" class="segmented" aria-label="Чьи задачи">
+          <div v-if="privileged" class="segmented" aria-label="Чьи задачи">
             <button type="button" :aria-pressed="scope === 'all'" @click="scope = 'all'">Все</button>
             <button type="button" :aria-pressed="scope === 'mine'" @click="scope = 'mine'">Мои</button>
           </div>

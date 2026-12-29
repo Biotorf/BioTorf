@@ -471,11 +471,11 @@ async def _auth_middleware_inner(request: Request, call_next, path: str):
         return JSONResponse(status_code=403, content={
             "detail": "Учётная запись ожидает подтверждения роли "
                       "генеральным директором"})
-    # реестр сотрудников: GET /api/users — только директору (остальные видят
-    # мини-профиль и не должны знать состав/логины коллег); выдача ролей и
+    # реестр сотрудников: GET /api/users — директору и программисту (остальные
+    # видят мини-профиль и не должны знать состав/логины коллег); выдача ролей и
     # удаление проверяются в самих эндпоинтах
     if path == "/api/users" and request.method == "GET" \
-            and getattr(request.state, "role", "") != "director":
+            and getattr(request.state, "role", "") not in auth.PRIVILEGED_ROLES:
         return JSONResponse(status_code=403, content={
             "detail": "Список сотрудников доступен только генеральному директору"})
     if request.method not in ("GET", "HEAD", "OPTIONS"):
@@ -573,7 +573,9 @@ def auth_login(body: LoginIn, request: Request):
                 "expiresIn": auth.AUTH_TOKEN_TTL, "roles": auth.ROLES}
     _throttle(ip, ok=True)
     log.info("[auth] вход: %s role=%s", res["user"], res["role"])
-    if not res.get("tempAdmin") and res["role"] == "director" and res["user"] == PROGRAMMER_LOGIN:
+    if not res.get("tempAdmin") and (
+            res["role"] == "programmer" or
+            res["role"] == "director" and res["user"] == PROGRAMMER_LOGIN):
         res.update(accountRole="programmer", workspaceMode="director",
                    workspaceUrl=os.environ.get("CRM_TESTER_URL", ""))
     return res
@@ -1171,8 +1173,8 @@ def api_channel_secrets(kind: str, request: Request):
 
 @app.post("/api/channels/{kind}/accounts", status_code=201)
 def api_channel_connect(kind: str, body: dict, request: Request):
-    if getattr(request.state, "role", "") != "director":
-        raise HTTPException(403, "Подключать аккаунты каналов может только генеральный директор")
+    if getattr(request.state, "role", "") not in auth.PRIVILEGED_ROLES:
+        raise HTTPException(403, "Подключать аккаунты каналов может только генеральный директор или программист")
     try:
         acc = channels.connect_account(kind, body, who=_who(request))
     except FileExistsError as e:
@@ -1668,8 +1670,8 @@ def inventory_state(warehouse_type: str | None = Query(None, pattern="^(RAW|FINI
 
 @app.post("/api/inventory/valuation")
 def initialize_inventory_valuation(body: dict, request: Request):
-    if request.state.role != "director":
-        raise HTTPException(403, "Включить оценку запасов может генеральный директор.")
+    if request.state.role not in auth.PRIVILEGED_ROLES:
+        raise HTTPException(403, "Включить оценку запасов может генеральный директор или программист.")
     try:
         prices, quantities = body.get("prices"), body.get("quantities")
         if not isinstance(prices, dict) or not isinstance(quantities, dict):
@@ -1722,7 +1724,7 @@ def _sales_scope(request, state):
 
 
 def _task_visible(request, task):
-    if request.state.role == "director" or task is None:
+    if request.state.role in auth.PRIVILEGED_ROLES or task is None:
         return True
     profile = users.get(request.state.user) or {}
     owners = {value for value in (request.state.user, profile.get("name")) if value}
@@ -1732,7 +1734,7 @@ def _task_visible(request, task):
 def _scoped_crm_state(request, state):
     scope = _sales_scope(request, state)
     result = scope.filter(state) if scope else state
-    if request.state.role != "director":
+    if request.state.role not in auth.PRIVILEGED_ROLES:
         profile = users.get(request.state.user) or {}
         owners = {value for value in (request.state.user, profile.get("name")) if value}
         result["tasks"] = [row for row in result["tasks"] if row.get("owner") in owners]
@@ -1950,7 +1952,7 @@ def crm_journey_process(journey_id: str, request: Request):
 def crm_list(coll: str, request: Request):
     _check_coll(coll)
     with closing(store.connect()) as conn:
-        if request.state.role == "sales" or (coll == "tasks" and request.state.role != "director"):
+        if request.state.role == "sales" or (coll == "tasks" and request.state.role not in auth.PRIVILEGED_ROLES):
             return {"items": _scoped_crm_state(request, crm.get_state(conn))[coll]}
         return {"items": crm.list_records(conn, coll)}
 
@@ -1974,7 +1976,7 @@ def crm_import(coll: str, body: dict, request: Request):
         _require_crm_admin(request)
     try:
         with closing(store.connect()) as conn:
-            if coll == "tasks" and request.state.role != "director":
+            if coll == "tasks" and request.state.role not in auth.PRIVILEGED_ROLES:
                 for row in records:
                     if not isinstance(row, dict):
                         continue
@@ -2538,14 +2540,13 @@ def users_list(request: Request):
             item["accountRole"] = "programmer"
     return {"items": items,
             "roles": auth.ROLES,
-            "canManage": getattr(request.state, "role", "") == "director"}
+            "canManage": getattr(request.state, "role", "") in auth.PRIVILEGED_ROLES}
 
 
 @app.put("/api/users/{login}/role")
 def users_set_role(login: str, body: RoleIn, request: Request):
-    """Выдать сотруднику роль. Право — только у «director» (генерального
-    директора); так же он может снять роль, вернув сотрудника в «pending»."""
-    if getattr(request.state, "role", "") != "director":
+    """Выдать сотруднику роль может директор или программист."""
+    if getattr(request.state, "role", "") not in auth.PRIVILEGED_ROLES:
         raise HTTPException(403, "Роли сотрудников выдаёт только генеральный директор")
     role = body.role.strip()
     if role != "pending" and role not in auth.ROLES:
@@ -2553,8 +2554,10 @@ def users_set_role(login: str, body: RoleIn, request: Request):
     target = users.get(login)
     if not target:
         raise HTTPException(404, "Сотрудник не найден")
-    if login == request.state.user and role != "director":
-        raise HTTPException(400, "Нельзя понизить собственную роль директора")
+    self_promotion = (login == request.state.user and target["role"] == "director"
+                      and role == "programmer")
+    if login == request.state.user and role != target["role"] and not self_promotion:
+        raise HTTPException(400, "Свою роль можно повысить с директора до программиста; остальные изменения выдаёт другой администратор.")
     updated = users.set_role(login, role)
     users.bump_token_version(login)   # старые токены недействительны сразу
     log.info("%s выдал роль %s=%s", _who(request), login, role)
@@ -2563,9 +2566,9 @@ def users_set_role(login: str, body: RoleIn, request: Request):
 
 @app.delete("/api/users/{login}", status_code=204)
 def users_delete(login: str, request: Request):
-    """Удалить аккаунт сотрудника (только директор; нельзя удалить себя)."""
-    if getattr(request.state, "role", "") != "director":
-        raise HTTPException(403, "Удалять аккаунты может только генеральный директор")
+    """Удалить аккаунт сотрудника может директор или программист; себя удалить нельзя."""
+    if getattr(request.state, "role", "") not in auth.PRIVILEGED_ROLES:
+        raise HTTPException(403, "Удалять аккаунты может только генеральный директор или программист")
     if login == request.state.user:
         raise HTTPException(400, "Нельзя удалить собственный аккаунт")
     if not users.delete(login):

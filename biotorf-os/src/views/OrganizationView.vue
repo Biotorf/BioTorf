@@ -5,7 +5,7 @@ import RequisiteFields from '@/components/forms/RequisiteFields.vue';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
-const canManage = computed(() => ['director', 'operations'].includes(ui.role));
+const canManage = computed(() => ['director', 'programmer', 'operations'].includes(ui.role));
 const draft = ref(null);
 const working = ref(false);
 const error = ref('');

@@ -47,6 +47,11 @@ async function setRole(loginName, role) {
   finally { busyLogin.value = ''; }
 }
 
+function availableRoles(employee) {
+  return Object.entries(roles.value || {}).filter(([role]) =>
+    employee.login !== ui.login || role === 'director' || role === 'programmer');
+}
+
 async function removeUser(loginName) {
   if (!confirm(`Удалить аккаунт «${loginName}»?`)) return;
   busyLogin.value = loginName; error.value = '';
@@ -69,7 +74,7 @@ onMounted(load);
       <div>
         <h1>Сотрудники и роли</h1>
         <ManualLink />
-        <p class="subtitle">Первый зарегистрированный аккаунт — генеральный директор. Только он выдаёт роли остальным.</p>
+        <p class="subtitle">Первый зарегистрированный аккаунт — генеральный директор. Директор и программист управляют ролями сотрудников.</p>
       </div>
       <button class="btn slim" @click="load">⟳ Обновить</button>
     </div>
@@ -97,11 +102,11 @@ onMounted(load);
               <div v-if="!u.phone && !u.email">—</div>
             </td>
             <td>
-              <select v-if="canManage && u.login !== ui.login" class="select" :value="u.role"
+              <select v-if="canManage && (u.login !== ui.login || ui.role === 'director' && u.role === 'director')" class="select" :value="u.role"
                       :disabled="busyLogin === u.login"
                       @change="setRole(u.login, $event.target.value)">
-                <option value="pending">⏳ Ожидает подтверждения</option>
-                <option v-for="(label, key) in roles" :key="key" :value="key">{{ label }}</option>
+                <option v-if="u.login !== ui.login" value="pending">⏳ Ожидает подтверждения</option>
+                <option v-for="[key, label] in availableRoles(u)" :key="key" :value="key">{{ label }}</option>
               </select>
               <span v-else>{{ u.accountRole === 'programmer' ? 'Программист' : roles[u.role] || u.role }}</span>
             </td>

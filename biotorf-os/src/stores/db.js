@@ -3,7 +3,7 @@ import { markRaw } from 'vue';
 import { acceptCrmState, captureChanges, crmPayload, hasCrmChanges, loadCrmSync, persistPending, serializeCrm, snapshot } from '@/data/crmSync';
 import { commsApi, apiEnabled, checkApi } from '@/api/commsClient';
 import { logisticsApi } from '@/api/logisticsClient';
-import { isFinished, stockUnit } from '@/data/stockCatalog';
+import { isFinished, PASTE, stockUnit } from '@/data/stockCatalog';
 import { crmApi } from '@/api/crmClient';
 import {
   DICTIONARY_FIELDS, DEFAULT_LISTS, KYRGYZSTAN_REGIONS, OLD_REGION_PRESETS,
@@ -121,7 +121,7 @@ export const useDbStore = defineStore('db', {
     shipments: (s) => s.data.shipments || [],
     // хелперы
     farmById: (s) => (id) => s.data.farms.find((x) => x.id === id),
-    skuById: (s) => (id) => s.data.skus.find((x) => x.id === id) || { name: id, pack: 0 },
+    skuById: (s) => (id) => s.data.skus.find((x) => x.id === id) || (id === PASTE.id ? PASTE : { name: id, pack: 0 }),
     lateTasks: (s) => s.data.tasks.filter((t) => t.status !== 'Выполнена' && isLate(t.due)),
     journeyById: (s) => (id) => (s.data.journeys || []).find((j) => j.id === id),
     leadById: (s) => (id) => s.data.leads.find((x) => x.id === id),
@@ -254,6 +254,7 @@ export const useDbStore = defineStore('db', {
       const remote = await logisticsApi.list();
       if (!remote) return false;               // бэкенд недоступен — остаёмся локальными
       const synced = [...remote];
+      let failedUploads = 0;
       for (const document of this.data.logistics) {
         if (!String(document.id).startsWith('LOC-')) continue;
         if (!uploadPending) {
@@ -265,8 +266,10 @@ export const useDbStore = defineStore('db', {
           if (!synced.some((entry) => entry.id === saved.id)) synced.push(saved);
         } catch {
           synced.push(document);
+          failedUploads += 1;
         }
       }
+      if (failedUploads) throw new Error(`Не удалось отправить на сервер ${failedUploads} локальных документ(а). Они пока видны только в этом браузере.`);
       synced.sort((a, b) => (b.date || '').localeCompare(a.date || ''));
       this.data.logistics = synced;
       this.save('Документы логистики обновлены', 'Логистика', false);

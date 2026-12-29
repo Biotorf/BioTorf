@@ -9,7 +9,7 @@ import crm
 import db as store
 import users
 
-MANAGERS = {"director", "operations", "sales_head", "dispatcher"}
+MANAGERS = {"director", "programmer", "operations", "sales_head", "dispatcher"}
 
 
 class InboxError(Exception):

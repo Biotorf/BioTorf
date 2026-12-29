@@ -123,9 +123,9 @@ function openNotification(item) {
     </details>
     <div class="settings-links">
       <button type="button" class="btn slim ghost" @click="ui.openMyProfile(); settingsPanel?.hidePopover()">Мой профиль</button>
-      <button v-if="['director', 'operations'].includes(ui.role)" type="button" class="btn slim ghost" @click="go('organization')">Настройки организации</button>
-      <button v-if="['director', 'operations'].includes(ui.role)" type="button" class="btn slim ghost" @click="go('channels')">Каналы связи</button>
-      <button v-if="ui.role === 'director'" type="button" class="btn slim ghost" @click="go('employees')">Сотрудники и роли</button>
+      <button v-if="['director', 'programmer', 'operations'].includes(ui.role)" type="button" class="btn slim ghost" @click="go('organization')">Настройки организации</button>
+      <button v-if="['director', 'programmer', 'operations'].includes(ui.role)" type="button" class="btn slim ghost" @click="go('channels')">Каналы связи</button>
+      <button v-if="['director', 'programmer'].includes(ui.role)" type="button" class="btn slim ghost" @click="go('employees')">Сотрудники и роли</button>
     </div>
   </section>
 </template>

@@ -25,7 +25,12 @@ export const stockUnit = (product) => ['l', 'л'].includes(product?.unit) ? 'л'
   !['pcs', 'шт', 'шт.'].includes(product?.unit) && product?.stockType === 'raw'
 ) ? 'кг' : 'шт.';
 
-export const rawCatalog = (items) => items.filter((item) => isRaw(item) && !item.archived);
+export const rawCatalog = (items = []) => {
+  const rows = items.filter((item) => isRaw(item) && !item.archived);
+  // PASTE remains a stable key for old recipes and stock movements. Keep it
+  // selectable even before a company has saved its catalog card on the server.
+  return rows.some((item) => String(item.id) === PASTE.id) ? rows : [PASTE, ...rows];
+};
 
 export function balanceWarehouseType(row) {
   if (Object.hasOwn(row, 'warehouseType')) return row.warehouseType;

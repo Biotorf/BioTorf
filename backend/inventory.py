@@ -41,7 +41,7 @@ class InventoryConflict(ValueError):
 def may_post(role: str, event_type: str) -> bool:
     if event_type == "production_recipe":
         return False
-    return role in {"director", "operations", "warehouse"} or (role == "production" and event_type == "production")
+    return role in {"director", "programmer", "operations", "warehouse"} or (role == "production" and event_type == "production")
 
 
 def _text(value, label: str, *, required: bool = True, limit: int = 200) -> str:

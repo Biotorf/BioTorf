@@ -4,7 +4,7 @@ import { authState } from '@/api/authClient';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
-const programmer = computed(() => authState.user?.accountRole === 'programmer');
+const programmer = computed(() => authState.user?.accountRole === 'programmer' || authState.user?.role === 'programmer');
 const testing = computed(() => authState.user?.workspaceMode === 'tester');
 const workspaceUrl = computed(() => {
   try {

@@ -18,11 +18,11 @@ const routes = computed(() => [
   ...standalone.map(([key, name, aliases]) => ({ key, name, aliases })),
   ...Object.values(navigationGroups).flatMap(({ label, views }) =>
     views.map(([key, name]) => ({ key, name, group: label === name ? '' : label }))),
-  ...(['director', 'operations'].includes(ui.role) ? [
+  ...(['director', 'programmer', 'operations'].includes(ui.role) ? [
     { key: 'organization', name: 'Настройки организации', aliases: 'реквизиты' },
     { key: 'channels', name: 'Каналы связи' },
   ] : []),
-  ...(ui.role === 'director' ? [{ key: 'employees', name: 'Сотрудники и роли' }] : []),
+  ...(['director', 'programmer'].includes(ui.role) ? [{ key: 'employees', name: 'Сотрудники и роли' }] : []),
 ]);
 const matches = computed(() => {
   const tokens = query.value.toLocaleLowerCase('ru').trim().split(/\s+/).filter(Boolean);

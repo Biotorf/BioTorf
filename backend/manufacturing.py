@@ -78,7 +78,7 @@ def normalize_catalog(tx, record, current):
         None, "", "raw", "packaging", "finished"
     ):
         raise ValueError("Выберите тип товара: сырьё или готовая продукция.")
-    if record["id"] in inventory.RAW_SKUS:
+    if record["id"] in inventory.RAW_SKUS and record["id"] != "PASTE":
         raise ValueError("Этот артикул зарезервирован для системного сырья.")
     kind = stock_catalog.item_type(record)
     if not kind:
@@ -88,6 +88,8 @@ def normalize_catalog(tx, record, current):
 
     unit = (stock_catalog.UNIT_ALIASES.get(str(record.get("unit") or "").strip().lower())
             if explicit_type else stock_catalog.item_unit(record))
+    if record["id"] == "PASTE" and (kind != "RAW" or unit != "kg"):
+        raise ValueError("Системная карточка пасты должна оставаться сырьём в кг.")
     if (kind == "FINISHED" and unit != "pcs") or (kind == "RAW" and unit not in {"kg", "pcs", "l"}):
         raise ValueError("Для сырья выберите кг, л или шт., для готовой продукции — шт.")
     previous_type = stock_catalog.item_type(current or {})

@@ -6,7 +6,7 @@ import ChannelIcon from '@/components/ChannelIcon.vue';
 import { useUiStore } from '@/stores/ui';
 
 const ui = useUiStore();
-const canConnect = computed(() => ui.role === 'director');
+const canConnect = computed(() => ['director', 'programmer'].includes(ui.role));
 const canManage = computed(() => canConnect.value || ui.role === 'operations');
 
 const items = ref([]);

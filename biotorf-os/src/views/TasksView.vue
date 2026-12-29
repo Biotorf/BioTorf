@@ -24,9 +24,10 @@ const { canEditCollection } = usePermissions();
 
 const { day } = useFormatters();
 const layout = ref('cards');
-const scope = ref('mine');
 const mine = (task) => [ui.login, ui.name].filter(Boolean).includes(task.owner);
-const visible = computed(() => db.tasks.filter((task) => ui.role === 'director' && scope.value === 'all' || mine(task)));
+const privileged = computed(() => ['director', 'programmer'].includes(ui.role));
+const scope = ref(privileged.value ? 'all' : 'mine');
+const visible = computed(() => db.tasks.filter((task) => privileged.value && scope.value === 'all' || mine(task)));
 function clientName(task) {
   const linked = db.data[REF_KINDS[task.refKind]]?.find((row) => row.id === task.refId);
   return db.farmById(task.farmId || linked?.farmId || (task.refKind === 'farm' && task.refId))?.name || '—';
@@ -56,7 +57,7 @@ function newTask(kind = null, id = null, followUp = false) {
   if (!canEditCollection('tasks')) return;
   const collection = Object.hasOwn(REF_KINDS, kind) ? REF_KINDS[kind] : null;
   const linked = collection && id ? db.data[collection]?.find((row) => row.id === id) : null;
-  const initialValues = { owner: ui.role === 'director' ? linked?.owner || ui.name || ui.login : ui.login || ui.name, priority: 'Средний', status: 'Открыта' };
+  const initialValues = { owner: privileged.value ? linked?.owner || ui.name || ui.login : ui.login || ui.name, priority: 'Средний', status: 'Открыта' };
   if (collection && id) Object.assign(initialValues, { refKind: kind, refId: id });
   if (kind === 'lead' && !followUp) initialValues.due = linked?.next || '';
   rowModal.value = { coll: 'tasks', initialValues, followUp };
@@ -107,14 +108,14 @@ onBeforeUnmount(() => window.removeEventListener('hashchange', readTaskRoute));
       <BackendBadge collection="tasks" />
       </div>
         <div class="actionbar" style="margin-top:10px">
-          <button v-if="ui.role === 'director'" class="btn slim" @click="importColl = 'tasks'" title="Загрузить задачи из CSV/JSON">⇪ Импорт</button>
+          <button v-if="privileged" class="btn slim" @click="importColl = 'tasks'" title="Загрузить задачи из CSV/JSON">⇪ Импорт</button>
           <button v-if="canEditCollection('tasks')" class="btn primary slim" data-tour="tasks-create" @click="newTask()">＋ Создать задачу</button>
         </div></div>
 
     <DepartmentTasks />
     <h2>{{ scope === 'all' ? 'Все задачи' : 'Мои задачи' }}</h2>
     <div class="actionbar task-options">
-      <template v-if="ui.role === 'director'">
+      <template v-if="privileged">
         <button type="button" class="btn slim" :aria-pressed="scope === 'mine'" @click="scope = 'mine'">Мои задачи</button>
         <button type="button" class="btn slim" :aria-pressed="scope === 'all'" @click="scope = 'all'">Все задачи</button>
       </template>

@@ -222,8 +222,8 @@ async function saveEditor() {
       return db.createQuoteFromJourney(id, value);
     },
     shipment: () => db.createShipmentFromJourney(id, value),
-    received: () => db.confirmShipmentReceived(shipment.value.id, { ...value, taskOwner: ui.role === 'director' ? null : ui.login || ui.name }),
-    followup: () => db.setJourneyNext(id, ui.role === 'director' ? value : { ...value, owner: ui.login || ui.name }),
+    received: () => db.confirmShipmentReceived(shipment.value.id, { ...value, taskOwner: ['director', 'programmer'].includes(ui.role) ? null : ui.login || ui.name }),
+    followup: () => db.setJourneyNext(id, ['director', 'programmer'].includes(ui.role) ? value : { ...value, owner: ui.login || ui.name }),
   };
   savingEditor.value = true;
   error.value = '';
@@ -643,7 +643,7 @@ function skuChanged(line) {
           </div>
           <div v-else-if="editor === 'followup'" class="formgrid">
             <label class="field full">Что нужно сделать<input v-model.trim="form.result" class="input" required /></label>
-            <CrmSelectField v-if="ui.role === 'director'" v-model="form.owner" label="Ответственный" :options="db.optionsFor('owners', 'tasks', 'owner')" list-key="owners" />
+            <CrmSelectField v-if="['director', 'programmer'].includes(ui.role)" v-model="form.owner" label="Ответственный" :options="db.optionsFor('owners', 'tasks', 'owner')" list-key="owners" />
             <label class="field">Срок<input v-model="form.due" class="input" type="date" /></label>
           </div>
           <p v-if="error" class="form-error" role="alert">{{ error }}</p>

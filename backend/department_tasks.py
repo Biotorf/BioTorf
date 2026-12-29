@@ -16,11 +16,11 @@ import users
 router = APIRouter(prefix="/api/department-tasks")
 COLLECTION = "_department_tasks"
 DEPARTMENTS = {
-    "production": {"production"},
-    "marketing": {"marketing"},
-    "sales": {"sales_head", "sales", "dispatcher"},
+    "production": {"production", "programmer"},
+    "marketing": {"marketing", "programmer"},
+    "sales": {"sales_head", "sales", "dispatcher", "programmer"},
 }
-MANAGEMENT = {"director"}
+MANAGEMENT = {"director", "programmer"}
 Status = Literal["new", "working", "blocked", "done", "cancelled"]
 
 
